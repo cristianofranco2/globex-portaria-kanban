@@ -949,8 +949,34 @@ def tela_cadastro_portaria() -> None:
         entrega_coleta = st.selectbox("Entrega / Coleta / Devolução *", OPERACOES, key="port_operacao")
         st.caption(f"Etapa inicial automática no Kanban: **{ETAPA_INICIAL_PADRAO}**")
 
-        b1, b2 = st.columns([3, 1])
-        if b1.button("Cadastrar Novo Card", type="primary", use_container_width=True, key="btn_cadastrar_card"):
+        st.markdown(
+            """
+            <style>
+            .btn-destaque-card button[kind="primary"] {
+                min-height: 3.6rem;
+                font-size: 1.08rem;
+                font-weight: 700;
+                letter-spacing: 0.02em;
+                border-radius: 10px;
+                box-shadow: 0 6px 18px rgba(217, 48, 37, 0.28);
+                transition: transform 0.12s ease, box-shadow 0.12s ease;
+            }
+            .btn-destaque-card button[kind="primary"]:hover {
+                transform: translateY(-1px);
+                box-shadow: 0 8px 22px rgba(217, 48, 37, 0.38);
+            }
+            .btn-destaque-card button[kind="secondary"] {
+                min-height: 3.6rem;
+                border-radius: 10px;
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        st.markdown('<div class="btn-destaque-card">', unsafe_allow_html=True)
+        b1, b2 = st.columns([4, 1])
+        if b1.button("🚀 Cadastrar Novo Card", type="primary", use_container_width=True, key="btn_cadastrar_card"):
             nome_motorista_final = (mot_obj.get("nome_motorista") or "").strip().upper()
             cnh_final = (cnh_rg or mot_obj.get("cnh") or "").strip().upper()
 
@@ -971,6 +997,7 @@ def tela_cadastro_portaria() -> None:
             ]
             if faltantes:
                 st.error(f"Preencha os campos obrigatórios: {', '.join(faltantes)}.")
+                st.markdown("</div>", unsafe_allow_html=True)
                 return
 
             try:
@@ -1011,6 +1038,7 @@ def tela_cadastro_portaria() -> None:
         if b2.button("Cancelar", use_container_width=True, key="btn_cancelar_card"):
             _limpar_form_card()
             st.rerun()
+        st.markdown("</div>", unsafe_allow_html=True)
 
     else:
         busca_port = st.text_input("Pesquisar por Placa, Motorista, Transportadora ou Cliente", key="port_busca_hist")
