@@ -182,7 +182,11 @@ def _limpar_form_card() -> None:
         "port_entidade",
         "port_cliente_sel",
         "port_motorista_sel",
+        "port_motorista_anterior",
+        "port_motorista_id_alvo",
+        "port_motorista_sel_alvo",
         "port_cnh_rg",
+        "port_cnh_rg_input",
         "port_transportadora_sel",
         "port_transportadora_txt",
         "port_placa_cavalo",
@@ -310,6 +314,7 @@ def _popup_cnh_obrigatoria(motorista: dict) -> None:
             )
             st.session_state["port_motorista_id_alvo"] = motorista["id"]
             st.session_state["port_cnh_rg"] = cnh_limpa
+            st.session_state["port_cnh_rg_input"] = cnh_limpa
             st.session_state.pop("cnh_popup_motorista_id", None)
             _agendar_aviso("success", f"CNH de {nome} atualizada para {cnh_limpa}!", "aviso_portaria")
             st.rerun()
@@ -321,6 +326,7 @@ def _popup_cnh_obrigatoria(motorista: dict) -> None:
         st.session_state.pop("port_motorista_sel", None)
         st.session_state.pop("port_motorista_anterior", None)
         st.session_state.pop("port_cnh_rg", None)
+        st.session_state.pop("port_cnh_rg_input", None)
         st.rerun()
 
 
@@ -857,9 +863,11 @@ def tela_cadastro_portaria() -> None:
         if alvo_id:
             for rotulo, m_item in mapa_motoristas.items():
                 if m_item.get("id") == alvo_id:
+                    cnh_atual = (m_item.get("cnh") or "").strip().upper()
                     st.session_state["port_motorista_sel"] = rotulo
                     st.session_state["port_motorista_anterior"] = rotulo
-                    st.session_state["port_cnh_rg"] = (m_item.get("cnh") or "").strip().upper()
+                    st.session_state["port_cnh_rg"] = cnh_atual
+                    st.session_state["port_cnh_rg_input"] = cnh_atual
                     break
 
         transportadoras_ativas = sorted(
@@ -900,18 +908,28 @@ def tela_cadastro_portaria() -> None:
             st.session_state["port_motorista_anterior"] = motorista_sel
             cnh_db = (mot_obj.get("cnh") or "").strip().upper()
             st.session_state["port_cnh_rg"] = cnh_db
+            st.session_state["port_cnh_rg_input"] = cnh_db
             if not cnh_db or cnh_db == "PENDENTE":
                 st.session_state["cnh_popup_motorista_id"] = mot_obj.get("id")
         elif not motorista_sel:
             st.session_state.pop("port_motorista_anterior", None)
             st.session_state.pop("port_cnh_rg", None)
+            st.session_state.pop("port_cnh_rg_input", None)
+        elif mot_obj and "port_cnh_rg_input" not in st.session_state:
+            cnh_db = (mot_obj.get("cnh") or "").strip().upper()
+            st.session_state["port_cnh_rg"] = cnh_db
+            st.session_state["port_cnh_rg_input"] = cnh_db
 
         popup_id = st.session_state.get("cnh_popup_motorista_id")
         if popup_id and mot_obj.get("id") == popup_id:
             _popup_cnh_obrigatoria(mot_obj)
 
-        cnh_rg = st.session_state.get("port_cnh_rg", "")
-        c4.text_input("CNH / RG *", value=cnh_rg, disabled=True, key="port_cnh_rg_display")
+        cnh_rg = c4.text_input(
+            "CNH / RG *",
+            key="port_cnh_rg_input",
+            placeholder="Preenchido automaticamente ou digite para atualizar",
+        )
+        st.session_state["port_cnh_rg"] = (cnh_rg or "").strip().upper()
 
         if transportadoras_ativas:
             transportadora = c5.selectbox(
@@ -934,7 +952,7 @@ def tela_cadastro_portaria() -> None:
         b1, b2 = st.columns([3, 1])
         if b1.button("Cadastrar Novo Card", type="primary", use_container_width=True, key="btn_cadastrar_card"):
             nome_motorista_final = (mot_obj.get("nome_motorista") or "").strip().upper()
-            cnh_final = (mot_obj.get("cnh") or cnh_rg or "").strip().upper()
+            cnh_final = (cnh_rg or mot_obj.get("cnh") or "").strip().upper()
 
             if mot_obj and (not cnh_final or cnh_final == "PENDENTE"):
                 st.session_state["cnh_popup_motorista_id"] = mot_obj.get("id")
@@ -956,6 +974,10 @@ def tela_cadastro_portaria() -> None:
                 return
 
             try:
+                cnh_db_atual = (mot_obj.get("cnh") or "").strip().upper()
+                if mot_obj.get("id") and cnh_final and cnh_final != "PENDENTE" and cnh_final != cnh_db_atual:
+                    atualizar_motorista_transportador(mot_obj["id"], {"cnh": cnh_final})
+
                 cards_aguardando = [
                     r for r in listar_portaria() if (r.get("etapa_kanban") or ETAPA_INICIAL_PADRAO) == ETAPA_INICIAL_PADRAO
                 ]
@@ -977,7 +999,6 @@ def tela_cadastro_portaria() -> None:
                 )
                 inserir_portaria(payload)
                 _limpar_form_card()
-                st.session_state.pop("port_motorista_anterior", None)
                 _agendar_aviso(
                     "success",
                     f"Card cadastrado em CAIXA ALTA na etapa '{ETAPA_INICIAL_PADRAO}'!",
@@ -989,7 +1010,6 @@ def tela_cadastro_portaria() -> None:
 
         if b2.button("Cancelar", use_container_width=True, key="btn_cancelar_card"):
             _limpar_form_card()
-            st.session_state.pop("port_motorista_anterior", None)
             st.rerun()
 
     else:
