@@ -1248,4 +1248,4 @@ def tela_cadastro_colaboradores() -> None:
                     if col_b2.button("Cancelar", key=f"btn_canc_ed_{item['id']}"):
                         st.session_state.pop("editando_col_id", None)
                         st.rerun()
-```[cite: 13]
+
