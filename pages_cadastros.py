@@ -1,3 +1,4 @@
+import re
 import streamlit as st
 from db import (
     atualizar_cliente,
@@ -43,11 +44,77 @@ ETAPAS_KANBAN = [
 ]
 
 
+def _normalizar_texto(valor: str | None) -> str:
+    return re.sub(r"\s+", " ", (valor or "").strip().lower())
+
+
+def _normalizar_doc(valor: str | None) -> str:
+    return re.sub(r"\D", "", (valor or "").strip())
+
+
+def _agendar_aviso(tipo: str, mensagem: str, chave: str = "aviso_cadastros") -> None:
+    st.session_state[chave] = (tipo, mensagem)
+
+
+def _mostrar_aviso_pendente(chave: str = "aviso_cadastros") -> None:
+    aviso = st.session_state.pop(chave, None)
+    if not aviso:
+        return
+    tipo, mensagem = aviso
+    if tipo == "success":
+        st.success(mensagem)
+    elif tipo == "warning":
+        st.warning(mensagem)
+    else:
+        st.error(mensagem)
+
+
+def _cliente_duplicado(
+    razao_social: str,
+    cnpj_cpf: str | None,
+    ignorar_id: str | None = None,
+) -> bool:
+    razao_norm = _normalizar_texto(razao_social)
+    doc_norm = _normalizar_doc(cnpj_cpf)
+    for cli in listar_clientes(ativos_apenas=False):
+        if ignorar_id and cli.get("id") == ignorar_id:
+            continue
+        cli_razao = _normalizar_texto(cli.get("razao_social"))
+        cli_doc = _normalizar_doc(cli.get("cnpj_cpf"))
+        if doc_norm and cli_doc == doc_norm:
+            return True
+        if cli_razao == razao_norm and (
+            (doc_norm and cli_doc == doc_norm) or (not doc_norm and not cli_doc)
+        ):
+            return True
+    return False
+
+
+def _colaborador_duplicado(
+    nome_completo: str,
+    documento_rg_cpf: str | None,
+    ignorar_id: str | None = None,
+) -> bool:
+    nome_norm = _normalizar_texto(nome_completo)
+    doc_norm = _normalizar_doc(documento_rg_cpf)
+    for item in listar_colaboradores():
+        if ignorar_id and item.get("id") == ignorar_id:
+            continue
+        item_nome = _normalizar_texto(item.get("nome_completo"))
+        item_doc = _normalizar_doc(item.get("documento_rg_cpf"))
+        if item_nome == nome_norm and (
+            (doc_norm and item_doc == doc_norm) or (not doc_norm and not item_doc)
+        ):
+            return True
+    return False
+
+
 # ==============================================================================
 # 1. CADASTRO DE CLIENTES (Adicionar Novo | Consultar)
 # ==============================================================================
 def tela_cadastro_clientes() -> None:
     st.subheader("Cadastro de Clientes")
+    _mostrar_aviso_pendente("aviso_clientes")
 
     aba_novo, aba_consulta = st.tabs(["➕ Adicionar Novo", "🔍 Consultar"])
 
@@ -72,20 +139,26 @@ def tela_cadastro_clientes() -> None:
                 if not razao_social.strip():
                     st.error("Informe a Razão Social.")
                     return
-                inserir_cliente(
-                    {
-                        "razao_social": razao_social.strip(),
-                        "nome_fantasia": nome_fantasia.strip() or None,
-                        "cnpj_cpf": cnpj_cpf.strip() or None,
-                        "contato_nome": contato_nome.strip() or None,
-                        "telefone": telefone.strip() or None,
-                        "email": email.strip() or None,
-                        "endereco": endereco.strip() or None,
-                        "status": status,
-                    }
-                )
-                st.success("Cliente cadastrado com sucesso.")
-                st.rerun()
+                if _cliente_duplicado(razao_social, cnpj_cpf):
+                    st.error("Já existe um cliente cadastrado com esta Razão Social / CNPJ ou CPF.")
+                    return
+                try:
+                    inserir_cliente(
+                        {
+                            "razao_social": razao_social.strip(),
+                            "nome_fantasia": nome_fantasia.strip() or None,
+                            "cnpj_cpf": cnpj_cpf.strip() or None,
+                            "contato_nome": contato_nome.strip() or None,
+                            "telefone": telefone.strip() or None,
+                            "email": email.strip() or None,
+                            "endereco": endereco.strip() or None,
+                            "status": status,
+                        }
+                    )
+                    _agendar_aviso("success", "Cliente adicionado com sucesso!", "aviso_clientes")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Falha ao salvar cliente: {exc}")
 
     with aba_consulta:
         busca = st.text_input(
@@ -124,12 +197,13 @@ def tela_cadastro_clientes() -> None:
                 if col_edit.button("✏️ Editar", key=f"btn_ed_cli_{cli['id']}", use_container_width=True):
                     st.session_state["editando_cli_id"] = cli["id"]
                     st.session_state.pop("confirmar_del_cli", None)
+                    st.rerun()
 
                 if col_del.button("🗑️ Excluir", key=f"btn_del_cli_{cli['id']}", use_container_width=True):
                     st.session_state["confirmar_del_cli"] = cli["id"]
                     st.session_state.pop("editando_cli_id", None)
+                    st.rerun()
 
-                # Confirmação de exclusão inline
                 if st.session_state.get("confirmar_del_cli") == cli["id"]:
                     c_conf1, c_conf2, _ = st.columns([2, 2, 4])
                     if c_conf1.button(
@@ -137,14 +211,17 @@ def tela_cadastro_clientes() -> None:
                         type="primary",
                         key=f"conf_del_cli_{cli['id']}",
                     ):
-                        excluir_cliente(cli["id"])
-                        st.session_state.pop("confirmar_del_cli", None)
-                        st.rerun()
+                        try:
+                            excluir_cliente(cli["id"])
+                            st.session_state.pop("confirmar_del_cli", None)
+                            _agendar_aviso("warning", "Cliente excluído com sucesso!", "aviso_clientes")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Falha ao excluir cliente: {exc}")
                     if c_conf2.button("Cancelar", key=f"canc_del_cli_{cli['id']}"):
                         st.session_state.pop("confirmar_del_cli", None)
                         st.rerun()
 
-                # Formulário de edição inline no próprio cartão
                 if st.session_state.get("editando_cli_id") == cli["id"]:
                     st.divider()
                     with st.form(f"form_ed_cli_{cli['id']}"):
@@ -171,22 +248,28 @@ def tela_cadastro_clientes() -> None:
                             if not e_razao.strip():
                                 st.error("Informe a Razão Social.")
                                 return
-                            atualizar_cliente(
-                                cli["id"],
-                                {
-                                    "razao_social": e_razao.strip(),
-                                    "nome_fantasia": e_fantasia.strip() or None,
-                                    "cnpj_cpf": e_cnpj.strip() or None,
-                                    "contato_nome": e_contato.strip() or None,
-                                    "telefone": e_tel.strip() or None,
-                                    "email": e_email.strip() or None,
-                                    "endereco": e_endereco.strip() or None,
-                                    "status": e_status,
-                                },
-                            )
-                            st.session_state.pop("editando_cli_id", None)
-                            st.success("Cliente atualizado.")
-                            st.rerun()
+                            if _cliente_duplicado(e_razao, e_cnpj, ignorar_id=cli["id"]):
+                                st.error("Já existe outro cliente com esta Razão Social / CNPJ ou CPF.")
+                                return
+                            try:
+                                atualizar_cliente(
+                                    cli["id"],
+                                    {
+                                        "razao_social": e_razao.strip(),
+                                        "nome_fantasia": e_fantasia.strip() or None,
+                                        "cnpj_cpf": e_cnpj.strip() or None,
+                                        "contato_nome": e_contato.strip() or None,
+                                        "telefone": e_tel.strip() or None,
+                                        "email": e_email.strip() or None,
+                                        "endereco": e_endereco.strip() or None,
+                                        "status": e_status,
+                                    },
+                                )
+                                st.session_state.pop("editando_cli_id", None)
+                                _agendar_aviso("success", "Cliente atualizado com sucesso!", "aviso_clientes")
+                                st.rerun()
+                            except Exception as exc:
+                                st.error(f"Falha ao atualizar cliente: {exc}")
 
                         if cancelar_ed:
                             st.session_state.pop("editando_cli_id", None)
@@ -198,6 +281,7 @@ def tela_cadastro_clientes() -> None:
 # ==============================================================================
 def tela_cadastro_portaria() -> None:
     st.subheader("Controle de Portaria — Veículos Transportadores")
+    _mostrar_aviso_pendente("aviso_portaria")
 
     aba_novo, aba_consulta = st.tabs(["➕ Registrar Entrada", "🔍 Consultar Histórico"])
 
@@ -249,23 +333,30 @@ def tela_cadastro_portaria() -> None:
                     st.error(f"Preencha os campos obrigatórios: {', '.join(faltantes)}.")
                     return
 
-                inserir_portaria(
-                    {
-                        "entidade": entidade.strip(),
-                        "cliente_id": mapa_clientes[cliente_nome],
-                        "nome_motorista": nome_motorista.strip(),
-                        "cnh_rg": cnh_rg.strip(),
-                        "transportadora": transportadora.strip(),
-                        "placa_cavalo": placa_cavalo.strip().upper(),
-                        "placa_carreta": placa_carreta.strip().upper() or None,
-                        "tipo_veiculo": tipo_veiculo or None,
-                        "modelo": modelo or None,
-                        "entrega_coleta": entrega_coleta,
-                        "etapa_kanban": etapa_inicial,
-                    }
-                )
-                st.success("Movimentação registrada e enviada ao Kanban.")
-                st.rerun()
+                try:
+                    inserir_portaria(
+                        {
+                            "entidade": entidade.strip(),
+                            "cliente_id": mapa_clientes[cliente_nome],
+                            "nome_motorista": nome_motorista.strip(),
+                            "cnh_rg": cnh_rg.strip(),
+                            "transportadora": transportadora.strip(),
+                            "placa_cavalo": placa_cavalo.strip().upper(),
+                            "placa_carreta": placa_carreta.strip().upper() or None,
+                            "tipo_veiculo": tipo_veiculo or None,
+                            "modelo": modelo or None,
+                            "entrega_coleta": entrega_coleta,
+                            "etapa_kanban": etapa_inicial,
+                        }
+                    )
+                    _agendar_aviso(
+                        "success",
+                        "Entrada registrada no histórico e enviada ao Kanban!",
+                        "aviso_portaria",
+                    )
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Falha ao registrar entrada: {exc}")
 
     with aba_consulta:
         st.caption(
@@ -304,6 +395,7 @@ def tela_cadastro_portaria() -> None:
 # ==============================================================================
 def tela_cadastro_colaboradores() -> None:
     st.subheader("Cadastro de Colaboradores, Visitantes, Prestadores e Terceiros")
+    _mostrar_aviso_pendente("aviso_colaboradores")
 
     aba_novo, aba_consulta = st.tabs(["➕ Adicionar Novo", "🔍 Consultar"])
 
@@ -331,18 +423,30 @@ def tela_cadastro_colaboradores() -> None:
                 st.error(f"O campo Documento (RG / CPF) é obrigatório para {tipo_vinculo}.")
                 return
 
-            inserir_colaborador(
-                {
-                    "nome_completo": nome_completo.strip(),
-                    "documento_rg_cpf": documento.strip() if exige_doc else None,
-                    "tipo_vinculo": tipo_vinculo,
-                    "empresa_origem": empresa_origem.strip() or None,
-                    "funcao_cargo": funcao_cargo.strip() or None,
-                    "ativo": ativo,
-                }
-            )
-            st.success("Cadastro salvo com sucesso.")
-            st.rerun()
+            doc_final = documento.strip() if exige_doc else None
+            if _colaborador_duplicado(nome_completo, doc_final):
+                st.error("Já existe um cadastro com este Nome Completo e Documento.")
+                return
+
+            try:
+                inserir_colaborador(
+                    {
+                        "nome_completo": nome_completo.strip(),
+                        "documento_rg_cpf": doc_final,
+                        "tipo_vinculo": tipo_vinculo,
+                        "empresa_origem": empresa_origem.strip() or None,
+                        "funcao_cargo": funcao_cargo.strip() or None,
+                        "ativo": ativo,
+                    }
+                )
+                _agendar_aviso(
+                    "success",
+                    "Cadastro adicionado com sucesso!",
+                    "aviso_colaboradores",
+                )
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Falha ao salvar cadastro: {exc}")
 
     with aba_consulta:
         busca = st.text_input(
@@ -370,7 +474,11 @@ def tela_cadastro_colaboradores() -> None:
             with st.container(border=True):
                 col_info, col_edit, col_del = st.columns([6, 1.3, 1.3])
 
-                doc_txt = f" | Doc: `{item['documento_rg_cpf']}`" if item.get("documento_rg_cpf") else ""
+                doc_txt = (
+                    f" | Doc: `{item['documento_rg_cpf']}`"
+                    if item.get("documento_rg_cpf")
+                    else ""
+                )
                 emp_txt = item.get("empresa_origem") or "Interno"
                 cargo_txt = item.get("funcao_cargo") or "-"
                 status_txt = "Ativo" if item.get("ativo", True) else "Inativo"
@@ -383,12 +491,13 @@ def tela_cadastro_colaboradores() -> None:
                 if col_edit.button("✏️ Editar", key=f"btn_ed_col_{item['id']}", use_container_width=True):
                     st.session_state["editando_col_id"] = item["id"]
                     st.session_state.pop("confirmar_del_col", None)
+                    st.rerun()
 
                 if col_del.button("🗑️ Excluir", key=f"btn_del_col_{item['id']}", use_container_width=True):
                     st.session_state["confirmar_del_col"] = item["id"]
                     st.session_state.pop("editando_col_id", None)
+                    st.rerun()
 
-                # Confirmação de exclusão inline
                 if st.session_state.get("confirmar_del_col") == item["id"]:
                     c_conf1, c_conf2, _ = st.columns([2, 2, 4])
                     if c_conf1.button(
@@ -396,14 +505,21 @@ def tela_cadastro_colaboradores() -> None:
                         type="primary",
                         key=f"conf_del_col_{item['id']}",
                     ):
-                        excluir_colaborador(item["id"])
-                        st.session_state.pop("confirmar_del_col", None)
-                        st.rerun()
+                        try:
+                            excluir_colaborador(item["id"])
+                            st.session_state.pop("confirmar_del_col", None)
+                            _agendar_aviso(
+                                "warning",
+                                "Cadastro excluído com sucesso!",
+                                "aviso_colaboradores",
+                            )
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Falha ao excluir cadastro: {exc}")
                     if c_conf2.button("Cancelar", key=f"canc_del_col_{item['id']}"):
                         st.session_state.pop("confirmar_del_col", None)
                         st.rerun()
 
-                # Formulário de edição inline no próprio cartão
                 if st.session_state.get("editando_col_id") == item["id"]:
                     st.divider()
                     c1, c2 = st.columns(2)
@@ -462,20 +578,32 @@ def tela_cadastro_colaboradores() -> None:
                             )
                             return
 
-                        atualizar_colaborador(
-                            item["id"],
-                            {
-                                "nome_completo": e_nome.strip(),
-                                "documento_rg_cpf": e_doc.strip() if e_exige_doc else None,
-                                "tipo_vinculo": e_vinculo,
-                                "empresa_origem": e_empresa.strip() or None,
-                                "funcao_cargo": e_funcao.strip() or None,
-                                "ativo": e_ativo,
-                            },
-                        )
-                        st.session_state.pop("editando_col_id", None)
-                        st.success("Cadastro atualizado.")
-                        st.rerun()
+                        e_doc_final = e_doc.strip() if e_exige_doc else None
+                        if _colaborador_duplicado(e_nome, e_doc_final, ignorar_id=item["id"]):
+                            st.error("Já existe outro cadastro com este Nome Completo e Documento.")
+                            return
+
+                        try:
+                            atualizar_colaborador(
+                                item["id"],
+                                {
+                                    "nome_completo": e_nome.strip(),
+                                    "documento_rg_cpf": e_doc_final,
+                                    "tipo_vinculo": e_vinculo,
+                                    "empresa_origem": e_empresa.strip() or None,
+                                    "funcao_cargo": e_funcao.strip() or None,
+                                    "ativo": e_ativo,
+                                },
+                            )
+                            st.session_state.pop("editando_col_id", None)
+                            _agendar_aviso(
+                                "success",
+                                "Cadastro atualizado com sucesso!",
+                                "aviso_colaboradores",
+                            )
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Falha ao atualizar cadastro: {exc}")
 
                     if col_b2.button("Cancelar", key=f"btn_canc_ed_{item['id']}"):
                         st.session_state.pop("editando_col_id", None)
