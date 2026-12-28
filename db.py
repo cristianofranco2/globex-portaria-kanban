@@ -73,6 +73,59 @@ def excluir_colaborador(colab_id: str) -> None:
     )
 
 
+# --- MOTORISTAS E TRANSPORTADORES (Cadastro Unificado) ---
+def listar_motoristas_transportadores() -> list[dict]:
+    return (
+        get_supabase()
+        .table("cadastro_motoristas_transportadores")
+        .select("*")
+        .order("created_at", desc=True)
+        .execute()
+        .data
+        or []
+    )
+
+
+def inserir_motorista_transportador(payload: dict) -> None:
+    (
+        get_supabase()
+        .table("cadastro_motoristas_transportadores")
+        .insert(payload)
+        .execute()
+    )
+
+
+def inserir_motoristas_transportadores_lote(payloads: list[dict]) -> None:
+    if not payloads:
+        return
+    (
+        get_supabase()
+        .table("cadastro_motoristas_transportadores")
+        .insert(payloads)
+        .execute()
+    )
+
+
+def atualizar_motorista_transportador(reg_id: str, payload: dict) -> None:
+    (
+        get_supabase()
+        .table("cadastro_motoristas_transportadores")
+        .update(payload)
+        .eq("id", reg_id)
+        .execute()
+    )
+
+
+def excluir_motorista_transportador(reg_id: str) -> None:
+    (
+        get_supabase()
+        .table("cadastro_motoristas_transportadores")
+        .delete()
+        .eq("id", reg_id)
+        .execute()
+    )
+
+
 # --- MOVIMENTAÇÃO DE PORTARIA (Histórico Imutável: Apenas Inserção e Kanban) ---
 def listar_portaria() -> list[dict]:
     return (
