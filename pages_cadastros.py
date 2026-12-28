@@ -94,6 +94,17 @@ def _normalizar_doc(valor: str | None) -> str:
     return re.sub(r"\D", "", (valor or "").strip())
 
 
+def _classificar_documento_cliente(doc: str | None) -> str:
+    digitos = _normalizar_doc(doc)
+    if len(digitos) == 14:
+        return "CNPJ (Pessoa Jurídica)"
+    if len(digitos) == 11:
+        return "CPF (Pessoa Física)"
+    if not digitos:
+        return "Sem documento"
+    return f"Documento ({len(digitos)} dígitos — confira CNPJ/CPF)"
+
+
 def _agendar_aviso(tipo: str, mensagem: str, chave: str = "aviso_cadastros") -> None:
     st.session_state[chave] = (tipo, mensagem)
 
@@ -123,6 +134,16 @@ def _seletor_modo(chave_estado: str, opcoes: list[str]) -> str:
     )
     st.divider()
     return modo
+
+
+def _limpar_form_cliente() -> None:
+    for chave, valor in [
+        ("cli_razao_social", ""),
+        ("cli_nome_fantasia", ""),
+        ("cli_cnpj_cpf", ""),
+        ("cli_status", "Ativo"),
+    ]:
+        st.session_state[chave] = valor
 
 
 def _limpar_form_colaborador() -> None:
@@ -246,63 +267,69 @@ def _ler_csv_upload(arquivo) -> pd.DataFrame:
 
 
 # ==============================================================================
-# 1. CADASTRO DE CLIENTES
+# 1. CADASTRO DE CLIENTES (Dinâmico, sem Telefone/Contato/E-mail/Endereço)
 # ==============================================================================
 def tela_cadastro_clientes() -> None:
     st.subheader("Cadastro de Clientes")
+
+    if st.session_state.pop("limpar_form_cli", False):
+        _limpar_form_cliente()
+
     _mostrar_aviso_pendente("aviso_clientes")
 
     modo = _seletor_modo("modo_clientes", ["➕ Adicionar Novo", "🔍 Consultar"])
 
     if modo == "➕ Adicionar Novo":
-        with st.form("form_cliente_novo", clear_on_submit=True):
-            c1, c2 = st.columns(2)
-            razao_social = c1.text_input("Razão Social *")
-            nome_fantasia = c2.text_input("Nome Fantasia")
+        c1, c2 = st.columns([2, 1.5])
+        razao_social = c1.text_input("Razão Social *", key="cli_razao_social")
+        nome_fantasia = c2.text_input("Nome Fantasia", key="cli_nome_fantasia")
 
-            c3, c4, c5 = st.columns(3)
-            cnpj_cpf = c3.text_input("CNPJ / CPF")
-            telefone = c4.text_input("Telefone")
-            status = c5.selectbox("Status", ["Ativo", "Inativo"])
+        c3, c4 = st.columns([2, 1])
+        cnpj_cpf = c3.text_input(
+            "CNPJ / CPF",
+            key="cli_cnpj_cpf",
+            placeholder="Digite 11 dígitos (CPF) ou 14 dígitos (CNPJ)",
+        )
+        status = c4.selectbox("Status", ["Ativo", "Inativo"], key="cli_status")
 
-            c6, c7 = st.columns(2)
-            contato_nome = c6.text_input("Contato")
-            email = c7.text_input("E-mail")
+        doc_rotulo = _classificar_documento_cliente(cnpj_cpf)
+        if _normalizar_doc(cnpj_cpf):
+            st.caption(f"Identificação automática: **{doc_rotulo}**")
 
-            endereco = st.text_input("Endereço")
-
-            if st.form_submit_button("Salvar Cliente", type="primary"):
-                if not razao_social.strip():
-                    st.error("Informe a Razão Social.")
-                    return
-                if _cliente_duplicado(razao_social, cnpj_cpf):
-                    st.error("Já existe um cliente cadastrado com esta Razão Social / CNPJ ou CPF.")
-                    return
-                try:
-                    payload = _preparar_payload_upper(
-                        {
-                            "razao_social": razao_social,
-                            "nome_fantasia": nome_fantasia or None,
-                            "cnpj_cpf": cnpj_cpf or None,
-                            "contato_nome": contato_nome or None,
-                            "telefone": telefone or None,
-                            "email": email.strip().lower() or None,
-                            "endereco": endereco or None,
-                            "status": status,
-                        }
-                    )
-                    inserir_cliente(payload)
-                    _agendar_aviso("success", "Cliente adicionado com sucesso!", "aviso_clientes")
-                    st.rerun()
-                except Exception as exc:
-                    st.error(f"Falha ao salvar cliente: {exc}")
+        if st.button("Salvar Cliente", type="primary", key="btn_salvar_cli"):
+            if not razao_social.strip():
+                st.error("Informe a Razão Social.")
+                return
+            if _cliente_duplicado(razao_social, cnpj_cpf):
+                st.error("Já existe um cliente cadastrado com esta Razão Social / CNPJ ou CPF.")
+                return
+            try:
+                payload = _preparar_payload_upper(
+                    {
+                        "razao_social": razao_social,
+                        "nome_fantasia": nome_fantasia or None,
+                        "cnpj_cpf": cnpj_cpf or None,
+                        "status": status,
+                    }
+                )
+                inserir_cliente(payload)
+                st.session_state["limpar_form_cli"] = True
+                _agendar_aviso("success", "Cliente adicionado com sucesso!", "aviso_clientes")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Falha ao salvar cliente: {exc}")
 
     else:
-        busca = st.text_input(
+        c_filtro, c_busca = st.columns([1.2, 3])
+        filtro_status = c_filtro.selectbox("Status", ["Todos", "Ativo", "Inativo"], key="cli_filtro_status")
+        busca = c_busca.text_input(
             "Pesquisar por Razão Social, Nome Fantasia ou CNPJ/CPF",
             key="busca_cliente",
         )
         clientes = listar_clientes(ativos_apenas=False)
+
+        if filtro_status != "Todos":
+            clientes = [c for c in clientes if (c.get("status") or "Ativo") == filtro_status]
 
         if busca.strip():
             termo = busca.strip().lower()
@@ -324,10 +351,9 @@ def tela_cadastro_clientes() -> None:
                 col_info, col_edit, col_del = st.columns([6, 1.3, 1.3])
                 fantasia = f" ({cli['nome_fantasia']})" if cli.get("nome_fantasia") else ""
                 doc = cli.get("cnpj_cpf") or "SEM CNPJ/CPF"
-                tel = cli.get("telefone") or "-"
                 col_info.markdown(
                     f"**{cli['razao_social']}**{fantasia}  \n"
-                    f"Doc: `{doc}` | Tel: {tel} | Status: **{cli.get('status', 'Ativo')}**"
+                    f"Doc: `{doc}` | Status: **{cli.get('status', 'Ativo')}**"
                 )
 
                 if col_edit.button("✏️ Editar", key=f"btn_ed_cli_{cli['id']}", use_container_width=True):
@@ -360,15 +386,10 @@ def tela_cadastro_clientes() -> None:
                         c1, c2 = st.columns(2)
                         e_razao = c1.text_input("Razão Social *", value=cli.get("razao_social") or "")
                         e_fantasia = c2.text_input("Nome Fantasia", value=cli.get("nome_fantasia") or "")
-                        c3, c4, c5 = st.columns(3)
+                        c3, c4 = st.columns([2, 1])
                         e_cnpj = c3.text_input("CNPJ / CPF", value=cli.get("cnpj_cpf") or "")
-                        e_tel = c4.text_input("Telefone", value=cli.get("telefone") or "")
                         idx_status = 0 if cli.get("status") == "Ativo" else 1
-                        e_status = c5.selectbox("Status", ["Ativo", "Inativo"], index=idx_status)
-                        c6, c7 = st.columns(2)
-                        e_contato = c6.text_input("Contato", value=cli.get("contato_nome") or "")
-                        e_email = c7.text_input("E-mail", value=cli.get("email") or "")
-                        e_endereco = st.text_input("Endereço", value=cli.get("endereco") or "")
+                        e_status = c4.selectbox("Status", ["Ativo", "Inativo"], index=idx_status)
 
                         col_b1, col_b2, _ = st.columns([2, 2, 4])
                         salvar_ed = col_b1.form_submit_button("Salvar Alterações", type="primary")
@@ -387,10 +408,6 @@ def tela_cadastro_clientes() -> None:
                                         "razao_social": e_razao,
                                         "nome_fantasia": e_fantasia or None,
                                         "cnpj_cpf": e_cnpj or None,
-                                        "contato_nome": e_contato or None,
-                                        "telefone": e_tel or None,
-                                        "email": e_email.strip().lower() or None,
-                                        "endereco": e_endereco or None,
                                         "status": e_status,
                                     }
                                 )
