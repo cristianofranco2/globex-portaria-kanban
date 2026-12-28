@@ -14,27 +14,27 @@ from db import (
 )
 
 TIPOS_VEICULO = [
-    "Truck",
-    "Carreta",
-    "Toco",
+    "TRUCK",
+    "CARRETA",
+    "TOCO",
     "3/4",
-    "Van",
-    "Fiorino",
-    "Moto",
-    "Proprio",
-    "Container 20",
+    "VAN",
+    "FIORINO",
+    "MOTO",
+    "PROPRIO",
+    "CONTAINER 20",
 ]
 
 MODELOS_VEICULO = [
-    'Container 20"',
-    'Container 40"',
-    "Sider",
-    "Carroceria Aberta",
-    "Refrigerado",
-    "Baú",
+    'CONTAINER 20"',
+    'CONTAINER 40"',
+    "SIDER",
+    "CARROCERIA ABERTA",
+    "REFRIGERADO",
+    "BAÚ",
 ]
 
-OPERACOES = ["Entrega", "Coleta", "Devolução"]
+OPERACOES = ["ENTREGA", "COLETA", "DEVOLUÇÃO"]
 VINCULOS = ["Colaborador", "Visitante", "Prestador", "Terceiro"]
 ETAPAS_KANBAN = [
     "1. Aguardando",
@@ -42,6 +42,39 @@ ETAPAS_KANBAN = [
     "3. Pátio / Conferência",
     "4. Liberado / Saída",
 ]
+
+CAMPOS_NAO_UPPER = {
+    "id",
+    "cliente_id",
+    "ativo",
+    "posicao_kanban",
+    "created_at",
+    "updated_at",
+    "data_hora_entrada",
+    "data_hora_saida",
+    "tipo_vinculo",
+    "etapa_kanban",
+    "status",
+}
+
+
+def _upper_clean(valor: str | None) -> str | None:
+    if valor is None:
+        return None
+    limpo = re.sub(r"\s+", " ", str(valor).strip())
+    return limpo.upper() if limpo else None
+
+
+def _preparar_payload_upper(payload: dict) -> dict:
+    resultado = {}
+    for chave, valor in payload.items():
+        if chave in CAMPOS_NAO_UPPER or valor is None:
+            resultado[chave] = valor
+        elif isinstance(valor, str):
+            resultado[chave] = _upper_clean(valor)
+        else:
+            resultado[chave] = valor
+    return resultado
 
 
 def _normalizar_texto(valor: str | None) -> str:
@@ -67,6 +100,20 @@ def _mostrar_aviso_pendente(chave: str = "aviso_cadastros") -> None:
         st.warning(mensagem)
     else:
         st.error(mensagem)
+
+
+def _seletor_modo(chave_estado: str, opcoes: list[str]) -> str:
+    if chave_estado not in st.session_state:
+        st.session_state[chave_estado] = opcoes[0]
+    modo = st.radio(
+        "Modo",
+        options=opcoes,
+        horizontal=True,
+        key=chave_estado,
+        label_visibility="collapsed",
+    )
+    st.divider()
+    return modo
 
 
 def _cliente_duplicado(
@@ -110,15 +157,15 @@ def _colaborador_duplicado(
 
 
 # ==============================================================================
-# 1. CADASTRO DE CLIENTES (Adicionar Novo | Consultar)
+# 1. CADASTRO DE CLIENTES
 # ==============================================================================
 def tela_cadastro_clientes() -> None:
     st.subheader("Cadastro de Clientes")
     _mostrar_aviso_pendente("aviso_clientes")
 
-    aba_novo, aba_consulta = st.tabs(["➕ Adicionar Novo", "🔍 Consultar"])
+    modo = _seletor_modo("modo_clientes", ["➕ Adicionar Novo", "🔍 Consultar"])
 
-    with aba_novo:
+    if modo == "➕ Adicionar Novo":
         with st.form("form_cliente_novo", clear_on_submit=True):
             c1, c2 = st.columns(2)
             razao_social = c1.text_input("Razão Social *")
@@ -143,24 +190,25 @@ def tela_cadastro_clientes() -> None:
                     st.error("Já existe um cliente cadastrado com esta Razão Social / CNPJ ou CPF.")
                     return
                 try:
-                    inserir_cliente(
+                    payload = _preparar_payload_upper(
                         {
-                            "razao_social": razao_social.strip(),
-                            "nome_fantasia": nome_fantasia.strip() or None,
-                            "cnpj_cpf": cnpj_cpf.strip() or None,
-                            "contato_nome": contato_nome.strip() or None,
-                            "telefone": telefone.strip() or None,
-                            "email": email.strip() or None,
-                            "endereco": endereco.strip() or None,
+                            "razao_social": razao_social,
+                            "nome_fantasia": nome_fantasia or None,
+                            "cnpj_cpf": cnpj_cpf or None,
+                            "contato_nome": contato_nome or None,
+                            "telefone": telefone or None,
+                            "email": email.strip().lower() or None,
+                            "endereco": endereco or None,
                             "status": status,
                         }
                     )
+                    inserir_cliente(payload)
                     _agendar_aviso("success", "Cliente adicionado com sucesso!", "aviso_clientes")
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Falha ao salvar cliente: {exc}")
 
-    with aba_consulta:
+    else:
         busca = st.text_input(
             "Pesquisar por Razão Social, Nome Fantasia ou CNPJ/CPF",
             key="busca_cliente",
@@ -187,7 +235,7 @@ def tela_cadastro_clientes() -> None:
                 col_info, col_edit, col_del = st.columns([6, 1.3, 1.3])
 
                 fantasia = f" ({cli['nome_fantasia']})" if cli.get("nome_fantasia") else ""
-                doc = cli.get("cnpj_cpf") or "Sem CNPJ/CPF"
+                doc = cli.get("cnpj_cpf") or "SEM CNPJ/CPF"
                 tel = cli.get("telefone") or "-"
                 col_info.markdown(
                     f"**{cli['razao_social']}**{fantasia}  \n"
@@ -252,19 +300,19 @@ def tela_cadastro_clientes() -> None:
                                 st.error("Já existe outro cliente com esta Razão Social / CNPJ ou CPF.")
                                 return
                             try:
-                                atualizar_cliente(
-                                    cli["id"],
+                                payload = _preparar_payload_upper(
                                     {
-                                        "razao_social": e_razao.strip(),
-                                        "nome_fantasia": e_fantasia.strip() or None,
-                                        "cnpj_cpf": e_cnpj.strip() or None,
-                                        "contato_nome": e_contato.strip() or None,
-                                        "telefone": e_tel.strip() or None,
-                                        "email": e_email.strip() or None,
-                                        "endereco": e_endereco.strip() or None,
+                                        "razao_social": e_razao,
+                                        "nome_fantasia": e_fantasia or None,
+                                        "cnpj_cpf": e_cnpj or None,
+                                        "contato_nome": e_contato or None,
+                                        "telefone": e_tel or None,
+                                        "email": e_email.strip().lower() or None,
+                                        "endereco": e_endereco or None,
                                         "status": e_status,
-                                    },
+                                    }
                                 )
+                                atualizar_cliente(cli["id"], payload)
                                 st.session_state.pop("editando_cli_id", None)
                                 _agendar_aviso("success", "Cliente atualizado com sucesso!", "aviso_clientes")
                                 st.rerun()
@@ -277,15 +325,15 @@ def tela_cadastro_clientes() -> None:
 
 
 # ==============================================================================
-# 2. CONTROLE DE PORTARIA (Registrar Entrada | Consultar Histórico Imutável)
+# 2. CONTROLE DE PORTARIA (Histórico Imutável)
 # ==============================================================================
 def tela_cadastro_portaria() -> None:
     st.subheader("Controle de Portaria — Veículos Transportadores")
     _mostrar_aviso_pendente("aviso_portaria")
 
-    aba_novo, aba_consulta = st.tabs(["➕ Registrar Entrada", "🔍 Consultar Histórico"])
+    modo = _seletor_modo("modo_portaria", ["➕ Registrar Entrada", "🔍 Consultar Histórico"])
 
-    with aba_novo:
+    if modo == "➕ Registrar Entrada":
         clientes = listar_clientes(ativos_apenas=True)
         mapa_clientes = {
             (c.get("nome_fantasia") or c["razao_social"]): c["id"] for c in clientes
@@ -298,7 +346,7 @@ def tela_cadastro_portaria() -> None:
             c1, c2 = st.columns(2)
             entidade = c1.text_input(
                 "Entidade",
-                value="Controle de entrada e saída de veículos transportadores",
+                value="CONTROLE DE ENTRADA E SAÍDA DE VEÍCULOS TRANSPORTADORES",
             )
             cliente_nome = c2.selectbox("Cliente *", options=[""] + list(mapa_clientes.keys()))
 
@@ -334,21 +382,22 @@ def tela_cadastro_portaria() -> None:
                     return
 
                 try:
-                    inserir_portaria(
+                    payload = _preparar_payload_upper(
                         {
-                            "entidade": entidade.strip(),
+                            "entidade": entidade,
                             "cliente_id": mapa_clientes[cliente_nome],
-                            "nome_motorista": nome_motorista.strip(),
-                            "cnh_rg": cnh_rg.strip(),
-                            "transportadora": transportadora.strip(),
-                            "placa_cavalo": placa_cavalo.strip().upper(),
-                            "placa_carreta": placa_carreta.strip().upper() or None,
+                            "nome_motorista": nome_motorista,
+                            "cnh_rg": cnh_rg,
+                            "transportadora": transportadora,
+                            "placa_cavalo": placa_cavalo,
+                            "placa_carreta": placa_carreta or None,
                             "tipo_veiculo": tipo_veiculo or None,
                             "modelo": modelo or None,
                             "entrega_coleta": entrega_coleta,
                             "etapa_kanban": etapa_inicial,
                         }
                     )
+                    inserir_portaria(payload)
                     _agendar_aviso(
                         "success",
                         "Entrada registrada no histórico e enviada ao Kanban!",
@@ -358,7 +407,7 @@ def tela_cadastro_portaria() -> None:
                 except Exception as exc:
                     st.error(f"Falha ao registrar entrada: {exc}")
 
-    with aba_consulta:
+    else:
         st.caption(
             "Registros operacionais são bloqueados para edição ou exclusão para manter a integridade dos relatórios."
         )
@@ -391,15 +440,15 @@ def tela_cadastro_portaria() -> None:
 
 
 # ==============================================================================
-# 3. CADASTRO DE COLABORADORES E TERCEIROS (Adicionar Novo | Consultar)
+# 3. CADASTRO DE COLABORADORES E TERCEIROS
 # ==============================================================================
 def tela_cadastro_colaboradores() -> None:
     st.subheader("Cadastro de Colaboradores, Visitantes, Prestadores e Terceiros")
     _mostrar_aviso_pendente("aviso_colaboradores")
 
-    aba_novo, aba_consulta = st.tabs(["➕ Adicionar Novo", "🔍 Consultar"])
+    modo = _seletor_modo("modo_colaboradores", ["➕ Adicionar Novo", "🔍 Consultar"])
 
-    with aba_novo:
+    if modo == "➕ Adicionar Novo":
         c1, c2 = st.columns(2)
         nome_completo = c1.text_input("Nome Completo *", key="novo_colab_nome")
         tipo_vinculo = c2.selectbox("Tipo de Vínculo *", VINCULOS, key="novo_colab_vinculo")
@@ -429,16 +478,17 @@ def tela_cadastro_colaboradores() -> None:
                 return
 
             try:
-                inserir_colaborador(
+                payload = _preparar_payload_upper(
                     {
-                        "nome_completo": nome_completo.strip(),
+                        "nome_completo": nome_completo,
                         "documento_rg_cpf": doc_final,
                         "tipo_vinculo": tipo_vinculo,
-                        "empresa_origem": empresa_origem.strip() or None,
-                        "funcao_cargo": funcao_cargo.strip() or None,
+                        "empresa_origem": empresa_origem or None,
+                        "funcao_cargo": funcao_cargo or None,
                         "ativo": ativo,
                     }
                 )
+                inserir_colaborador(payload)
                 _agendar_aviso(
                     "success",
                     "Cadastro adicionado com sucesso!",
@@ -448,7 +498,7 @@ def tela_cadastro_colaboradores() -> None:
             except Exception as exc:
                 st.error(f"Falha ao salvar cadastro: {exc}")
 
-    with aba_consulta:
+    else:
         busca = st.text_input(
             "Pesquisar por Nome, Documento ou Empresa",
             key="busca_colab",
@@ -479,7 +529,7 @@ def tela_cadastro_colaboradores() -> None:
                     if item.get("documento_rg_cpf")
                     else ""
                 )
-                emp_txt = item.get("empresa_origem") or "Interno"
+                emp_txt = item.get("empresa_origem") or "INTERNO"
                 cargo_txt = item.get("funcao_cargo") or "-"
                 status_txt = "Ativo" if item.get("ativo", True) else "Inativo"
 
@@ -584,17 +634,17 @@ def tela_cadastro_colaboradores() -> None:
                             return
 
                         try:
-                            atualizar_colaborador(
-                                item["id"],
+                            payload = _preparar_payload_upper(
                                 {
-                                    "nome_completo": e_nome.strip(),
+                                    "nome_completo": e_nome,
                                     "documento_rg_cpf": e_doc_final,
                                     "tipo_vinculo": e_vinculo,
-                                    "empresa_origem": e_empresa.strip() or None,
-                                    "funcao_cargo": e_funcao.strip() or None,
+                                    "empresa_origem": e_empresa or None,
+                                    "funcao_cargo": e_funcao or None,
                                     "ativo": e_ativo,
-                                },
+                                }
                             )
+                            atualizar_colaborador(item["id"], payload)
                             st.session_state.pop("editando_col_id", None)
                             _agendar_aviso(
                                 "success",
