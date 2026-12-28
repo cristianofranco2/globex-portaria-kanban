@@ -1,21 +1,31 @@
+import json
 import streamlit as st
+import streamlit.components.v1 as components
 from db import (
     atualizar_etapa_portaria,
-    atualizar_portaria,
     listar_portaria,
 )
 
-try:
-    from streamlit_sortables import sort_items
-    HAS_SORTABLES = True
-except Exception:
-    HAS_SORTABLES = False
-
 AREAS_PADRAO = [
-    "1. AGUARDANDO",
-    "2. EM OPERAÇÃO",
-    "3. PÁTIO / CONFERÊNCIA",
-    "4. LIBERADO / SAÍDA",
+    "PORTARIA",
+    "DENTRO DA GLOBEX",
+    "AGUARDANDO DOCA",
+    "DOCA 1",
+    "DOCA 2",
+    "DOCA 3",
+    "DOCA 4",
+    "DOCA 5",
+]
+
+CORES_COLUNA = [
+    "#4f46e5",
+    "#0d9488",
+    "#0284c7",
+    "#d97706",
+    "#dc2626",
+    "#7c3aed",
+    "#059669",
+    "#475569",
 ]
 
 
@@ -154,7 +164,6 @@ def _excluir_area(area_id: str) -> tuple[bool, str]:
 
 
 def _ordem_chegada_chave(card: dict):
-    # Primeiro a chegar sempre fica no topo (menor timestamp / menor posição)
     chegada = card.get("data_hora_entrada") or card.get("created_at") or ""
     pos = card.get("posicao_kanban")
     pos_num = int(pos) if isinstance(pos, (int, float, str)) and str(pos).isdigit() else 999999
@@ -163,7 +172,12 @@ def _ordem_chegada_chave(card: dict):
 
 def _cliente_nome(card: dict) -> str:
     cli = card.get("cadastro_clientes") or {}
-    return (cli.get("nome_fantasia") or cli.get("razao_social") or card.get("cliente_nome") or "CLIENTE NÃO INFORMADO").strip().upper()
+    return (
+        cli.get("nome_fantasia")
+        or cli.get("razao_social")
+        or card.get("cliente_nome")
+        or "CLIENTE NÃO INFORMADO"
+    ).strip().upper()
 
 
 def _transportadora_nome(card: dict) -> str:
@@ -172,11 +186,8 @@ def _transportadora_nome(card: dict) -> str:
 
 @st.dialog("Detalhes do Card")
 def _popup_detalhes_card(card: dict, areas_nomes: list[str]) -> None:
-    cliente = _cliente_nome(card)
-    transp = _transportadora_nome(card)
-
-    st.markdown(f"### {cliente}")
-    st.markdown(f"**Transportadora:** {transp}")
+    st.markdown(f"### {_cliente_nome(card)}")
+    st.markdown(f"**Transportadora:** {_transportadora_nome(card)}")
     st.divider()
 
     c1, c2 = st.columns(2)
@@ -213,9 +224,9 @@ def _popup_detalhes_card(card: dict, areas_nomes: list[str]) -> None:
 
 
 def _render_gerenciador_areas(areas: list[dict]) -> None:
-    with st.expander("⚙️ Gerenciar Áreas do Kanban (Cadastrar / Renomear / Excluir)", expanded=False):
+    with st.expander("⚙️ Gerenciar Áreas (Cadastrar / Renomear / Ordenar / Excluir)", expanded=False):
         c_add, c_btn = st.columns([4, 1])
-        novo_nome = c_add.text_input("Nova área", placeholder="EX.: 5. FATURAMENTO", key="kanban_nova_area_txt")
+        novo_nome = c_add.text_input("Nova área", placeholder="EX.: DOCA 6", key="kanban_nova_area_txt")
         if c_btn.button("Adicionar", type="primary", use_container_width=True, key="kanban_btn_add_area"):
             ok, msg = _criar_area(novo_nome)
             (st.success if ok else st.error)(msg)
@@ -225,17 +236,14 @@ def _render_gerenciador_areas(areas: list[dict]) -> None:
         st.divider()
         for idx, area in enumerate(areas):
             col_ord1, col_ord2, col_inp, col_ren, col_del = st.columns([0.5, 0.5, 3, 1, 1])
-
             if col_ord1.button("⬆️", key=f"area_up_{area['id']}", disabled=idx == 0, use_container_width=True):
                 areas[idx - 1], areas[idx] = areas[idx], areas[idx - 1]
                 _salvar_areas(areas)
                 st.rerun()
-
             if col_ord2.button("⬇️", key=f"area_dn_{area['id']}", disabled=idx == len(areas) - 1, use_container_width=True):
                 areas[idx + 1], areas[idx] = areas[idx], areas[idx + 1]
                 _salvar_areas(areas)
                 st.rerun()
-
             novo_val = col_inp.text_input(
                 "Nome da área",
                 value=area["nome"],
@@ -247,7 +255,6 @@ def _render_gerenciador_areas(areas: list[dict]) -> None:
                 (st.success if ok else st.error)(msg)
                 if ok:
                     st.rerun()
-
             if col_del.button("🗑️", key=f"area_del_{area['id']}", use_container_width=True):
                 ok, msg = _excluir_area(area["id"])
                 (st.success if ok else st.error)(msg)
@@ -255,53 +262,33 @@ def _render_gerenciador_areas(areas: list[dict]) -> None:
                     st.rerun()
 
 
-def tela_quadro_kanban() -> None:
-    st.subheader("Quadro Kanban — Controle de Portaria")
+def _processar_query_params_kanban(cards_por_id: dict[str, dict]) -> None:
+    qp = st.query_params
+    abrir = qp.get("kb_open")
+    mover_id = qp.get("kb_move_id")
+    mover_area = qp.get("kb_move_area")
 
-    st.markdown(
-        """
-        <style>
-        .kanban-card {
-            background: #ffffff;
-            border: 1px solid #d9dee7;
-            border-left: 5px solid #c62828;
-            border-radius: 10px;
-            padding: 10px 12px;
-            margin-bottom: 8px;
-            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
-        }
-        .kanban-cliente {
-            font-size: 0.98rem;
-            font-weight: 800;
-            color: #111827;
-            line-height: 1.25;
-            margin-bottom: 2px;
-        }
-        .kanban-transp {
-            font-size: 0.84rem;
-            font-weight: 600;
-            color: #374151;
-        }
-        .kanban-col-header {
-            background: #f3f4f6;
-            border: 1px solid #e5e7eb;
-            border-radius: 8px;
-            padding: 8px 10px;
-            font-weight: 700;
-            font-size: 0.9rem;
-            margin-bottom: 10px;
-            text-align: center;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
+    if mover_id and mover_area and mover_id in cards_por_id:
+        try:
+            atualizar_etapa_portaria(mover_id, mover_area.strip().upper(), 0)
+        finally:
+            st.query_params.clear()
+            st.rerun()
+
+    if abrir and abrir in cards_por_id:
+        st.session_state["kanban_card_aberto_id"] = abrir
+        st.query_params.clear()
+        st.rerun()
+
+
+def tela_quadro_kanban() -> None:
+    st.subheader("Controle de Portaria — Quadro Kanban")
 
     areas = _carregar_areas()
     areas_nomes = [a["nome"] for a in areas]
     _render_gerenciador_areas(areas)
 
-    busca = st.text_input("Filtrar cards por Cliente, Transportadora, Motorista ou Placa", key="kanban_busca")
+    busca = st.text_input("Procurar cards (Cliente, Transportadora, Motorista ou Placa)", key="kanban_busca")
     registros = listar_portaria()
 
     if busca.strip():
@@ -315,7 +302,9 @@ def tela_quadro_kanban() -> None:
             or termo in (r.get("placa_cavalo") or "").lower()
         ]
 
-    # Agrupa cards por área mantendo o primeiro a chegar no topo
+    cards_por_id = {str(r.get("id")): r for r in registros if r.get("id") is not None}
+    _processar_query_params_kanban(cards_por_id)
+
     primeira_area = areas_nomes[0]
     grupos: dict[str, list[dict]] = {nome: [] for nome in areas_nomes}
     for r in registros:
@@ -324,88 +313,210 @@ def tela_quadro_kanban() -> None:
             etapa = primeira_area
         grupos[etapa].append(r)
 
-    for nome in areas_nomes:
-        grupos[nome].sort(key=_ordem_chegada_chave)
-
-    # Modo 1: Arrastar e soltar entre colunas verticais (streamlit-sortables)
-    if HAS_SORTABLES:
-        containers = []
-        mapa_rotulo_card: dict[str, dict] = {}
-
-        for nome in areas_nomes:
-            itens_col = []
-            for idx, card in enumerate(grupos[nome], start=1):
-                cid = str(card.get("id"))
-                rotulo = f"#{idx} • {_cliente_nome(card)} — {_transportadora_nome(card)} [{cid[:6]}]"
-                mapa_rotulo_card[rotulo] = card
-                itens_col.append(rotulo)
-            containers.append({"header": nome, "items": itens_col})
-
-        resultado = sort_items(containers, multi_containers=True, direction="vertical")
-
-        if isinstance(resultado, list):
-            alteracoes = 0
-            for col_idx, col_data in enumerate(resultado):
-                if col_idx >= len(areas_nomes):
-                    continue
-                area_destino = areas_nomes[col_idx]
-                itens = col_data.get("items", []) if isinstance(col_data, dict) else []
-                for pos, rotulo in enumerate(itens):
-                    card = mapa_rotulo_card.get(rotulo)
-                    if not card:
-                        continue
-                    etapa_ant = (card.get("etapa_kanban") or primeira_area).strip().upper()
-                    pos_ant = int(card.get("posicao_kanban") or 0)
-                    if etapa_ant != area_destino or pos_ant != pos:
-                        try:
-                            atualizar_etapa_portaria(card["id"], area_destino, pos)
-                            alteracoes += 1
-                        except Exception:
-                            pass
-            if alteracoes > 0:
-                st.rerun()
-
-    st.divider()
-
-    # Colunas verticais com cartões compactos (Cliente + Transportadora em destaque)
-    cols = st.columns(len(areas_nomes))
+    payload_colunas = []
     for i, nome in enumerate(areas_nomes):
-        with cols[i]:
-            cards_col = grupos[nome]
-            st.markdown(
-                f'<div class="kanban-col-header">{nome} ({len(cards_col)})</div>',
-                unsafe_allow_html=True,
-            )
+        cards_ord = sorted(grupos[nome], key=_ordem_chegada_chave)
+        payload_colunas.append(
+            {
+                "nome": nome,
+                "cor": CORES_COLUNA[i % len(CORES_COLUNA)],
+                "count": len(cards_ord),
+                "cards": [
+                    {
+                        "id": str(c.get("id")),
+                        "cliente": _cliente_nome(c),
+                        "transportadora": _transportadora_nome(c),
+                        "placa": (c.get("placa_cavalo") or "").strip().upper(),
+                        "operacao": (c.get("entrega_coleta") or "").strip().upper(),
+                    }
+                    for c in cards_ord
+                ],
+            }
+        )
 
-            for card in cards_col:
-                cliente = _cliente_nome(card)
-                transp = _transportadora_nome(card)
-                cid = card.get("id")
+    dados_json = json.dumps(payload_colunas, ensure_ascii=False)
 
-                st.markdown(
-                    f"""
-                    <div class="kanban-card">
-                        <div class="kanban-cliente">{cliente}</div>
-                        <div class="kanban-transp">{transp}</div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+    html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8" />
+      <style>
+        * {{ box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
+        body {{ margin: 0; padding: 4px 2px 12px 2px; background: transparent; }}
+        .board {{
+          display: flex;
+          flex-direction: row;
+          gap: 12px;
+          overflow-x: auto;
+          align-items: stretch;
+          min-height: 680px;
+          padding-bottom: 8px;
+        }}
+        .col {{
+          flex: 0 0 265px;
+          width: 265px;
+          background: #f4f5f7;
+          border: 1px solid #e5e7eb;
+          border-radius: 6px;
+          display: flex;
+          flex-direction: column;
+          min-height: 660px;
+        }}
+        .col-header {{
+          background: #ffffff;
+          border-radius: 6px 6px 0 0;
+          padding: 10px 12px;
+          font-size: 13px;
+          font-weight: 700;
+          color: #1f2937;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          border-bottom: 1px solid #e5e7eb;
+        }}
+        .badge {{
+          background: #eef2f6;
+          color: #374151;
+          font-size: 11px;
+          font-weight: 700;
+          padding: 2px 7px;
+          border-radius: 999px;
+        }}
+        .col-body {{
+          padding: 10px;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+          flex: 1;
+        }}
+        .col-body.drag-over {{
+          background: #e8eef8;
+          outline: 2px dashed #4f46e5;
+          outline-offset: -4px;
+        }}
+        .card {{
+          background: #ffffff;
+          border: 1px solid #dfe3e8;
+          border-radius: 6px;
+          padding: 11px 12px;
+          cursor: pointer;
+          box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+          transition: transform 0.1s ease, box-shadow 0.1s ease;
+        }}
+        .card:hover {{
+          box-shadow: 0 4px 10px rgba(15,23,42,0.09);
+          transform: translateY(-1px);
+        }}
+        .card-cliente {{
+          font-size: 13.5px;
+          font-weight: 800;
+          color: #111827;
+          line-height: 1.25;
+          margin-bottom: 4px;
+        }}
+        .card-transp {{
+          font-size: 12px;
+          font-weight: 600;
+          color: #4b5563;
+          line-height: 1.25;
+        }}
+        .card-meta {{
+          margin-top: 6px;
+          font-size: 10.5px;
+          color: #6b7280;
+          display: flex;
+          gap: 6px;
+          flex-wrap: wrap;
+        }}
+        .empty-hint {{
+          color: #9ca3af;
+          font-size: 12px;
+          text-align: center;
+          padding: 24px 8px;
+        }}
+      </style>
+    </head>
+    <body>
+      <div class="board" id="board"></div>
+      <script>
+        const COLUMNS = {dados_json};
+        const board = document.getElementById("board");
+        let draggedCardId = null;
 
-                c_exp, c_move = st.columns([2, 1.3])
-                if c_exp.button("🔍 Expandir", key=f"exp_{cid}", use_container_width=True):
-                    st.session_state["kanban_card_aberto_id"] = cid
-                    st.rerun()
+        function navegarParent(params) {{
+          const url = new URL(window.parent.location.href);
+          url.search = "";
+          Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
+          window.parent.location.href = url.toString();
+        }}
 
-                if not HAS_SORTABLES:
-                    idx_atual = areas_nomes.index(nome)
-                    if idx_atual < len(areas_nomes) - 1:
-                        if c_move.button("➡️", key=f"mv_{cid}", help="Mover para próxima área", use_container_width=True):
-                            atualizar_etapa_portaria(cid, areas_nomes[idx_atual + 1], 0)
-                            st.rerun()
+        COLUMNS.forEach((col) => {{
+          const colEl = document.createElement("div");
+          colEl.className = "col";
+
+          const header = document.createElement("div");
+          header.className = "col-header";
+          header.style.borderTop = `3px solid ${{col.cor}}`;
+          header.innerHTML = `<span>${{col.nome}}</span><span class="badge">${{col.count}}</span>`;
+          colEl.appendChild(header);
+
+          const body = document.createElement("div");
+          body.className = "col-body";
+          body.dataset.area = col.nome;
+
+          body.addEventListener("dragover", (e) => {{
+            e.preventDefault();
+            body.classList.add("drag-over");
+          }});
+          body.addEventListener("dragleave", () => body.classList.remove("drag-over"));
+          body.addEventListener("drop", (e) => {{
+            e.preventDefault();
+            body.classList.remove("drag-over");
+            const cid = e.dataTransfer.getData("text/plain") || draggedCardId;
+            if (cid) {{
+              navegarParent({{ kb_move_id: cid, kb_move_area: col.nome }});
+            }}
+          }});
+
+          if (!col.cards || col.cards.length === 0) {{
+            const empty = document.createElement("div");
+            empty.className = "empty-hint";
+            empty.textContent = "Arraste um card para esta área";
+            body.appendChild(empty);
+          }} else {{
+            col.cards.forEach((c) => {{
+              const cardEl = document.createElement("div");
+              cardEl.className = "card";
+              cardEl.draggable = true;
+              cardEl.innerHTML = `
+                <div class="card-cliente">${{c.cliente}}</div>
+                <div class="card-transp">${{c.transportadora}}</div>
+                <div class="card-meta">
+                  ${{c.placa ? `<span>Placa: ${{c.placa}}</span>` : ""}}
+                  ${{c.operacao ? `<span>• ${{c.operacao}}</span>` : ""}}
+                </div>
+              `;
+              cardEl.addEventListener("dragstart", (e) => {{
+                draggedCardId = c.id;
+                e.dataTransfer.setData("text/plain", c.id);
+              }});
+              cardEl.addEventListener("click", () => {{
+                navegarParent({{ kb_open: c.id }});
+              }});
+              body.appendChild(cardEl);
+            }});
+          }}
+
+          colEl.appendChild(body);
+          board.appendChild(colEl);
+        }});
+      </script>
+    </body>
+    </html>
+    """
+    components.html(html, height=740, scrolling=True)
 
     aberto_id = st.session_state.get("kanban_card_aberto_id")
-    if aberto_id:
-        card_alvo = next((r for r in registros if r.get("id") == aberto_id), None)
-        if card_alvo:
-            _popup_detalhes_card(card_alvo, areas_nomes)
+    if aberto_id and aberto_id in cards_por_id:
+        _popup_detalhes_card(cards_por_id[aberto_id], areas_nomes)
