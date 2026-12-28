@@ -126,7 +126,7 @@ def excluir_motorista_transportador(reg_id: str) -> None:
     )
 
 
-# --- MOVIMENTAÇÃO DE PORTARIA (Histórico Imutável: Apenas Inserção e Kanban) ---
+# --- MOVIMENTAÇÃO DE PORTARIA / CARDS KANBAN ---
 def listar_portaria() -> list[dict]:
     return (
         get_supabase()
@@ -154,6 +154,26 @@ def atualizar_etapa_portaria(registro_id: str, etapa: str, posicao: int) -> None
         get_supabase()
         .table("cadastro_transportadoras_portaria")
         .update({"etapa_kanban": etapa, "posicao_kanban": posicao})
+        .eq("id", registro_id)
+        .execute()
+    )
+
+
+def atualizar_portaria(registro_id: str, payload: dict) -> None:
+    (
+        get_supabase()
+        .table("cadastro_transportadoras_portaria")
+        .update(payload)
+        .eq("id", registro_id)
+        .execute()
+    )
+
+
+def excluir_portaria(registro_id: str) -> None:
+    (
+        get_supabase()
+        .table("cadastro_transportadoras_portaria")
+        .delete()
         .eq("id", registro_id)
         .execute()
     )
