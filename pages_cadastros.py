@@ -52,6 +52,7 @@ ETAPAS_KANBAN = [
     "3. Pátio / Conferência",
     "4. Liberado / Saída",
 ]
+ETAPA_INICIAL_PADRAO = "1. Aguardando"
 
 CAMPOS_NAO_UPPER = {
     "id",
@@ -176,6 +177,24 @@ def _limpar_form_mot_transp() -> None:
         st.session_state[chave] = valor
 
 
+def _limpar_form_card() -> None:
+    for chave in [
+        "port_entidade",
+        "port_cliente_sel",
+        "port_motorista_sel",
+        "port_cnh_rg",
+        "port_transportadora_sel",
+        "port_transportadora_txt",
+        "port_placa_cavalo",
+        "port_placa_carreta",
+        "port_tipo_veiculo",
+        "port_modelo",
+        "port_operacao",
+    ]:
+        st.session_state.pop(chave, None)
+    st.session_state.pop("cnh_popup_motorista_id", None)
+
+
 def _cliente_duplicado(
     razao_social: str,
     cnpj_cpf: str | None,
@@ -268,16 +287,35 @@ def _ler_csv_upload(arquivo) -> pd.DataFrame:
     raise ValueError("Não foi possível ler o arquivo CSV.")
 
 
-def _filtrar_opcoes_autocomplete(
-    texto_digitado: str,
-    opcoes: list[str],
-    limite: int = 25,
-) -> list[str]:
-    termo = _normalizar_texto(texto_digitado)
-    if not termo:
-        return opcoes[:limite]
-    filtradas = [op for op in opcoes if termo in _normalizar_texto(op)]
-    return (filtradas or opcoes)[:limite]
+@st.dialog("CNH Pendente — Atualização Obrigatória")
+def _popup_cnh_obrigatoria(motorista: dict) -> None:
+    nome = (motorista.get("nome_motorista") or "MOTORISTA").upper()
+    st.warning(
+        f"A CNH de **{nome}** consta como **PENDENTE**. "
+        "Informe o número da CNH para atualizar no Supabase e continuar."
+    )
+    nova_cnh = st.text_input("Número da CNH *", key="dialog_nova_cnh").upper()
+
+    c1, c2 = st.columns(2)
+    if c1.button("Salvar CNH", type="primary", use_container_width=True, key="btn_dialog_salvar_cnh"):
+        cnh_limpa = (nova_cnh or "").strip().upper()
+        if not cnh_limpa or cnh_limpa == "PENDENTE":
+            st.error("Digite um número de CNH válido (diferente de PENDENTE).")
+            return
+        try:
+            atualizar_motorista_transportador(motorista["id"], {"cnh": cnh_limpa})
+            st.session_state["port_cnh_rg"] = cnh_limpa
+            st.session_state.pop("cnh_popup_motorista_id", None)
+            _agendar_aviso("success", f"CNH de {nome} atualizada para {cnh_limpa}!", "aviso_portaria")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Falha ao atualizar CNH no Supabase: {exc}")
+
+    if c2.button("Cancelar", use_container_width=True, key="btn_dialog_cancelar_cnh"):
+        st.session_state.pop("cnh_popup_motorista_id", None)
+        st.session_state.pop("port_motorista_sel", None)
+        st.session_state.pop("port_cnh_rg", None)
+        st.rerun()
 
 
 def tela_cadastro_clientes() -> None:
@@ -307,7 +345,8 @@ def tela_cadastro_clientes() -> None:
         if _normalizar_doc(cnpj_cpf):
             st.caption(f"Identificação automática: **{doc_rotulo}**")
 
-        if st.button("Salvar Cliente", type="primary", key="btn_salvar_cli"):
+        b1, b2 = st.columns([3, 1])
+        if b1.button("Salvar Cliente", type="primary", use_container_width=True, key="btn_salvar_cli"):
             if not razao_social.strip():
                 st.error("Informe a Razão Social.")
                 return
@@ -329,6 +368,10 @@ def tela_cadastro_clientes() -> None:
                 st.rerun()
             except Exception as exc:
                 st.error(f"Falha ao salvar cliente: {exc}")
+
+        if b2.button("Cancelar", use_container_width=True, key="btn_cancelar_cli"):
+            _limpar_form_cliente()
+            st.rerun()
 
     else:
         c_filtro, c_busca = st.columns([1.2, 3])
@@ -464,32 +507,6 @@ def tela_cadastro_motoristas_transportadores() -> None:
                         )
 
                         if not df_filtrado.empty:
-                            rotulos = [
-                                f"{row.get('Tipo', '').strip().upper()} — {row.get('Razão Social', '').strip()} ({row.get('CNPJ') or row.get('CPF') or 'SEM DOC'})"
-                                for _, row in df_filtrado.iterrows()
-                            ]
-                            idx_sel = st.selectbox(
-                                "Carregar linha no formulário (para revisar ou informar CNH)",
-                                options=list(range(len(rotulos))),
-                                format_func=lambda i: rotulos[i],
-                                key="mt_csv_idx",
-                            )
-                            if st.button("Carregar no Formulário", key="btn_load_csv_mt"):
-                                row = df_filtrado.iloc[idx_sel]
-                                tipo_csv = str(row.get("Tipo", "")).strip().upper()
-                                if tipo_csv == "MOTORISTA":
-                                    st.session_state["mt_tipo"] = "Motorista"
-                                    st.session_state["mt_nome_motorista"] = str(row.get("Razão Social", "")).strip().upper()
-                                    st.session_state["mt_rg"] = str(row.get("RG", "")).strip().upper()
-                                    st.session_state["mt_cpf"] = str(row.get("CPF", "")).strip().upper()
-                                else:
-                                    st.session_state["mt_tipo"] = "Transportador"
-                                    st.session_state["mt_razao_social"] = str(row.get("Razão Social", "")).strip().upper()
-                                    st.session_state["mt_nome_fantasia"] = str(row.get("Nome Fantasia", "")).strip().upper()
-                                    st.session_state["mt_cnpj"] = str(row.get("CNPJ", "")).strip().upper()
-                                    st.session_state["mt_ie"] = str(row.get("Inscrição Estadual", "")).strip().upper()
-                                st.rerun()
-
                             st.divider()
                             cnh_lote = st.text_input(
                                 "CNH padrão para importação em lote de Motoristas (CSV não possui CNH)",
@@ -611,7 +628,8 @@ def tela_cadastro_motoristas_transportadores() -> None:
 
         ativo = st.checkbox("Cadastro Ativo", value=True, key="mt_ativo")
 
-        if st.button("Salvar Cadastro", type="primary", key="btn_salvar_mt"):
+        b1, b2 = st.columns([3, 1])
+        if b1.button("Salvar Cadastro", type="primary", use_container_width=True, key="btn_salvar_mt"):
             if tipo == "Motorista":
                 if not nome_motorista.strip() or not cnh.strip():
                     st.error("Para Motorista, Nome do Motorista e CNH são obrigatórios.")
@@ -653,6 +671,10 @@ def tela_cadastro_motoristas_transportadores() -> None:
                 st.rerun()
             except Exception as exc:
                 st.error(f"Falha ao salvar cadastro: {exc}")
+
+        if b2.button("Cancelar", use_container_width=True, key="btn_cancelar_mt"):
+            _limpar_form_mot_transp()
+            st.rerun()
 
     else:
         c_filtro, c_busca = st.columns([1.5, 3])
@@ -819,8 +841,8 @@ def tela_cadastro_portaria() -> None:
             nome = (m.get("nome_motorista") or "").strip().upper()
             if not nome:
                 continue
-            doc = m.get("cnh") or m.get("cpf") or "SEM DOC"
-            rotulo = f"{nome} | CNH/DOC: {doc}"
+            doc = (m.get("cnh") or m.get("cpf") or "PENDENTE").strip().upper()
+            rotulo = f"{nome} | CNH: {doc}"
             mapa_motoristas[rotulo] = m
         rotulos_motoristas = list(mapa_motoristas.keys())
 
@@ -844,38 +866,36 @@ def tela_cadastro_portaria() -> None:
             value="CONTROLE DE ENTRADA E SAÍDA DE VEÍCULOS TRANSPORTADORES",
             key="port_entidade",
         )
-        busca_cliente = c2.text_input(
-            "Buscar Cliente (digite para confirmar)",
-            placeholder="Ex.: GLOBEX, CNPJ ou CPF...",
-            key="port_busca_cliente",
-        )
-        opcoes_cli_filtradas = _filtrar_opcoes_autocomplete(busca_cliente, rotulos_clientes)
-        cliente_sel = st.selectbox(
+        cliente_sel = c2.selectbox(
             "Cliente cadastrado *",
-            options=[""] + opcoes_cli_filtradas,
+            options=[""] + rotulos_clientes,
             key="port_cliente_sel",
         )
 
         c3, c4, c5 = st.columns(3)
-        busca_motorista = c3.text_input(
-            "Buscar Motorista (digite para confirmar)",
-            placeholder="Ex.: nome, CNH ou CPF...",
-            key="port_busca_motorista",
-        )
-        opcoes_mot_filtradas = _filtrar_opcoes_autocomplete(busca_motorista, rotulos_motoristas)
-        motorista_sel = st.selectbox(
+        motorista_sel = c3.selectbox(
             "Motorista cadastrado *",
-            options=[""] + opcoes_mot_filtradas,
+            options=[""] + rotulos_motoristas,
             key="port_motorista_sel",
         )
         mot_obj = mapa_motoristas.get(motorista_sel, {})
-        cnh_sugerida = (mot_obj.get("cnh") or mot_obj.get("rg") or mot_obj.get("cpf") or "").upper()
 
-        cnh_rg = c4.text_input(
-            "CNH / RG *",
-            value=cnh_sugerida,
-            key=f"port_cnh_rg_{motorista_sel or 'vazio'}",
-        )
+        if motorista_sel and st.session_state.get("port_motorista_anterior") != motorista_sel:
+            st.session_state["port_motorista_anterior"] = motorista_sel
+            cnh_db = (mot_obj.get("cnh") or "").strip().upper()
+            st.session_state["port_cnh_rg"] = cnh_db
+            if not cnh_db or cnh_db == "PENDENTE":
+                st.session_state["cnh_popup_motorista_id"] = mot_obj.get("id")
+        elif not motorista_sel:
+            st.session_state.pop("port_motorista_anterior", None)
+            st.session_state.pop("port_cnh_rg", None)
+
+        popup_id = st.session_state.get("cnh_popup_motorista_id")
+        if popup_id and mot_obj.get("id") == popup_id:
+            _popup_cnh_obrigatoria(mot_obj)
+
+        cnh_rg = st.session_state.get("port_cnh_rg", "")
+        c4.text_input("CNH / RG *", value=cnh_rg, disabled=True, key="port_cnh_rg_display")
 
         if transportadoras_ativas:
             transportadora = c5.selectbox(
@@ -892,18 +912,24 @@ def tela_cadastro_portaria() -> None:
         tipo_veiculo = c8.selectbox("Tipo de veículo", options=[""] + TIPOS_VEICULO, key="port_tipo_veiculo")
         modelo = c9.selectbox("Modelo", options=[""] + MODELOS_VEICULO, key="port_modelo")
 
-        c10, c11 = st.columns(2)
-        entrega_coleta = c10.selectbox("Entrega / Coleta / Devolução *", OPERACOES, key="port_operacao")
-        etapa_inicial = c11.selectbox("Etapa Inicial do Kanban", ETAPAS_KANBAN, key="port_etapa")
+        entrega_coleta = st.selectbox("Entrega / Coleta / Devolução *", OPERACOES, key="port_operacao")
+        st.caption(f"Etapa inicial automática no Kanban: **{ETAPA_INICIAL_PADRAO}**")
 
-        if st.button("Cadastrar Novo Card", type="primary", use_container_width=True, key="btn_cadastrar_card"):
+        b1, b2 = st.columns([3, 1])
+        if b1.button("Cadastrar Novo Card", type="primary", use_container_width=True, key="btn_cadastrar_card"):
             nome_motorista_final = (mot_obj.get("nome_motorista") or "").strip().upper()
+            cnh_final = (mot_obj.get("cnh") or cnh_rg or "").strip().upper()
+
+            if mot_obj and (not cnh_final or cnh_final == "PENDENTE"):
+                st.session_state["cnh_popup_motorista_id"] = mot_obj.get("id")
+                st.rerun()
+
             faltantes = [
                 label
                 for label, val in [
                     ("Cliente", cliente_sel),
                     ("Motorista", nome_motorista_final),
-                    ("CNH / RG", cnh_rg),
+                    ("CNH / RG", cnh_final),
                     ("Transportadora", transportadora),
                     ("Placa cavalo", placa_cavalo),
                 ]
@@ -914,39 +940,41 @@ def tela_cadastro_portaria() -> None:
                 return
 
             try:
+                cards_aguardando = [
+                    r for r in listar_portaria() if (r.get("etapa_kanban") or ETAPA_INICIAL_PADRAO) == ETAPA_INICIAL_PADRAO
+                ]
                 payload = _preparar_payload_upper(
                     {
                         "entidade": entidade,
                         "cliente_id": mapa_clientes[cliente_sel],
                         "nome_motorista": nome_motorista_final,
-                        "cnh_rg": cnh_rg,
+                        "cnh_rg": cnh_final,
                         "transportadora": transportadora,
                         "placa_cavalo": placa_cavalo,
                         "placa_carreta": placa_carreta or None,
                         "tipo_veiculo": tipo_veiculo or None,
                         "modelo": modelo or None,
                         "entrega_coleta": entrega_coleta,
-                        "etapa_kanban": etapa_inicial,
+                        "etapa_kanban": ETAPA_INICIAL_PADRAO,
+                        "posicao_kanban": len(cards_aguardando),
                     }
                 )
                 inserir_portaria(payload)
-                for k in [
-                    "port_busca_cliente",
-                    "port_cliente_sel",
-                    "port_busca_motorista",
-                    "port_motorista_sel",
-                    "port_transportadora_sel",
-                    "port_transportadora_txt",
-                    "port_placa_cavalo",
-                    "port_placa_carreta",
-                    "port_tipo_veiculo",
-                    "port_modelo",
-                ]:
-                    st.session_state.pop(k, None)
-                _agendar_aviso("success", "Card cadastrado em CAIXA ALTA e enviado ao Kanban!", "aviso_portaria")
+                _limpar_form_card()
+                st.session_state.pop("port_motorista_anterior", None)
+                _agendar_aviso(
+                    "success",
+                    f"Card cadastrado em CAIXA ALTA na etapa '{ETAPA_INICIAL_PADRAO}'!",
+                    "aviso_portaria",
+                )
                 st.rerun()
             except Exception as exc:
                 st.error(f"Falha ao cadastrar card: {exc}")
+
+        if b2.button("Cancelar", use_container_width=True, key="btn_cancelar_card"):
+            _limpar_form_card()
+            st.session_state.pop("port_motorista_anterior", None)
+            st.rerun()
 
     else:
         busca_port = st.text_input("Pesquisar por Placa, Motorista, Transportadora ou Cliente", key="port_busca_hist")
@@ -1090,7 +1118,8 @@ def tela_cadastro_colaboradores() -> None:
         funcao_cargo = c4.text_input("Função / Cargo", key="novo_colab_funcao")
         ativo = st.checkbox("Cadastro Ativo", value=True, key="novo_colab_ativo")
 
-        if st.button("Salvar Cadastro", type="primary", key="btn_salvar_novo_colab"):
+        b1, b2 = st.columns([3, 1])
+        if b1.button("Salvar Cadastro", type="primary", use_container_width=True, key="btn_salvar_novo_colab"):
             if not nome_completo.strip():
                 st.error("Informe o Nome Completo.")
                 return
@@ -1118,6 +1147,10 @@ def tela_cadastro_colaboradores() -> None:
                 st.rerun()
             except Exception as exc:
                 st.error(f"Falha ao salvar cadastro: {exc}")
+
+        if b2.button("Cancelar", use_container_width=True, key="btn_cancelar_novo_colab"):
+            _limpar_form_colaborador()
+            st.rerun()
 
     else:
         busca = st.text_input("Pesquisar por Nome, Documento ou Empresa", key="busca_colab")
@@ -1215,3 +1248,4 @@ def tela_cadastro_colaboradores() -> None:
                     if col_b2.button("Cancelar", key=f"btn_canc_ed_{item['id']}"):
                         st.session_state.pop("editando_col_id", None)
                         st.rerun()
+```[cite: 13]
