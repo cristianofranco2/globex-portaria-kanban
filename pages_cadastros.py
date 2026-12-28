@@ -304,6 +304,11 @@ def _popup_cnh_obrigatoria(motorista: dict) -> None:
             return
         try:
             atualizar_motorista_transportador(motorista["id"], {"cnh": cnh_limpa})
+            doc_ref = (motorista.get("cpf") or cnh_limpa).strip().upper()
+            st.session_state["port_motorista_sel_alvo"] = (
+                f"{nome} | CNH: {cnh_limpa if motorista.get('cnh') is not None else doc_ref}"
+            )
+            st.session_state["port_motorista_id_alvo"] = motorista["id"]
             st.session_state["port_cnh_rg"] = cnh_limpa
             st.session_state.pop("cnh_popup_motorista_id", None)
             _agendar_aviso("success", f"CNH de {nome} atualizada para {cnh_limpa}!", "aviso_portaria")
@@ -314,6 +319,7 @@ def _popup_cnh_obrigatoria(motorista: dict) -> None:
     if c2.button("Cancelar", use_container_width=True, key="btn_dialog_cancelar_cnh"):
         st.session_state.pop("cnh_popup_motorista_id", None)
         st.session_state.pop("port_motorista_sel", None)
+        st.session_state.pop("port_motorista_anterior", None)
         st.session_state.pop("port_cnh_rg", None)
         st.rerun()
 
@@ -846,6 +852,16 @@ def tela_cadastro_portaria() -> None:
             mapa_motoristas[rotulo] = m
         rotulos_motoristas = list(mapa_motoristas.keys())
 
+        alvo_id = st.session_state.pop("port_motorista_id_alvo", None)
+        st.session_state.pop("port_motorista_sel_alvo", None)
+        if alvo_id:
+            for rotulo, m_item in mapa_motoristas.items():
+                if m_item.get("id") == alvo_id:
+                    st.session_state["port_motorista_sel"] = rotulo
+                    st.session_state["port_motorista_anterior"] = rotulo
+                    st.session_state["port_cnh_rg"] = (m_item.get("cnh") or "").strip().upper()
+                    break
+
         transportadoras_ativas = sorted(
             {
                 (t.get("razao_social") or t.get("nome_fantasia") or "").strip().upper()
@@ -1248,4 +1264,3 @@ def tela_cadastro_colaboradores() -> None:
                     if col_b2.button("Cancelar", key=f"btn_canc_ed_{item['id']}"):
                         st.session_state.pop("editando_col_id", None)
                         st.rerun()
-
