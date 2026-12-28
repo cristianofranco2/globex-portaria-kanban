@@ -116,6 +116,18 @@ def _seletor_modo(chave_estado: str, opcoes: list[str]) -> str:
     return modo
 
 
+def _limpar_form_colaborador() -> None:
+    for chave, valor in [
+        ("novo_colab_nome", ""),
+        ("novo_colab_vinculo", "Colaborador"),
+        ("novo_colab_doc", ""),
+        ("novo_colab_empresa", ""),
+        ("novo_colab_funcao", ""),
+        ("novo_colab_ativo", True),
+    ]:
+        st.session_state[chave] = valor
+
+
 def _cliente_duplicado(
     razao_social: str,
     cnpj_cpf: str | None,
@@ -444,6 +456,10 @@ def tela_cadastro_portaria() -> None:
 # ==============================================================================
 def tela_cadastro_colaboradores() -> None:
     st.subheader("Cadastro de Colaboradores, Visitantes, Prestadores e Terceiros")
+
+    if st.session_state.pop("limpar_form_colab", False):
+        _limpar_form_colaborador()
+
     _mostrar_aviso_pendente("aviso_colaboradores")
 
     modo = _seletor_modo("modo_colaboradores", ["➕ Adicionar Novo", "🔍 Consultar"])
@@ -489,6 +505,7 @@ def tela_cadastro_colaboradores() -> None:
                     }
                 )
                 inserir_colaborador(payload)
+                st.session_state["limpar_form_colab"] = True
                 _agendar_aviso(
                     "success",
                     "Cadastro adicionado com sucesso!",
