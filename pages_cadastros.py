@@ -44,16 +44,13 @@ ETAPAS_KANBAN = [
 
 
 # ==============================================================================
-# 1. CADASTRO DE CLIENTES (Adicionar | Consultar | Editar)
+# 1. CADASTRO DE CLIENTES (Adicionar Novo | Consultar)
 # ==============================================================================
 def tela_cadastro_clientes() -> None:
     st.subheader("Cadastro de Clientes")
 
-    aba_novo, aba_consulta, aba_edicao = st.tabs(
-        ["➕ Adicionar Novo", "🔍 Consultar", "✏️ Editar Registro"]
-    )
+    aba_novo, aba_consulta = st.tabs(["➕ Adicionar Novo", "🔍 Consultar"])
 
-    # --- ABA 1: ADICIONAR ---
     with aba_novo:
         with st.form("form_cliente_novo", clear_on_submit=True):
             c1, c2 = st.columns(2)
@@ -90,7 +87,6 @@ def tela_cadastro_clientes() -> None:
                 st.success("Cliente cadastrado com sucesso.")
                 st.rerun()
 
-    # --- ABA 2: CONSULTAR (Com botões individuais de Editar e Excluir) ---
     with aba_consulta:
         busca = st.text_input(
             "Pesquisar por Razão Social, Nome Fantasia ou CNPJ/CPF",
@@ -110,98 +106,95 @@ def tela_cadastro_clientes() -> None:
 
         if not clientes:
             st.info("Nenhum cliente encontrado.")
-        else:
-            st.caption(f"{len(clientes)} registro(s) encontrado(s)")
-            for cli in clientes:
-                with st.container(border=True):
-                    col_info, col_edit, col_del = st.columns([6, 1.3, 1.3])
+            return
 
-                    fantasia = f" ({cli['nome_fantasia']})" if cli.get("nome_fantasia") else ""
-                    doc = cli.get("cnpj_cpf") or "Sem CNPJ/CPF"
-                    tel = cli.get("telefone") or "-"
-                    col_info.markdown(
-                        f"**{cli['razao_social']}**{fantasia}  \n"
-                        f"Doc: `{doc}` | Tel: {tel} | Status: **{cli.get('status', 'Ativo')}**"
-                    )
+        st.caption(f"{len(clientes)} registro(s) encontrado(s)")
+        for cli in clientes:
+            with st.container(border=True):
+                col_info, col_edit, col_del = st.columns([6, 1.3, 1.3])
 
-                    if col_edit.button("✏️ Editar", key=f"btn_ed_cli_{cli['id']}", use_container_width=True):
-                        st.session_state["cli_em_edicao"] = cli
-                        st.toast("Cliente carregado na aba 'Editar Registro'.", icon="✏️")
+                fantasia = f" ({cli['nome_fantasia']})" if cli.get("nome_fantasia") else ""
+                doc = cli.get("cnpj_cpf") or "Sem CNPJ/CPF"
+                tel = cli.get("telefone") or "-"
+                col_info.markdown(
+                    f"**{cli['razao_social']}**{fantasia}  \n"
+                    f"Doc: `{doc}` | Tel: {tel} | Status: **{cli.get('status', 'Ativo')}**"
+                )
 
-                    if col_del.button("🗑️ Excluir", key=f"btn_del_cli_{cli['id']}", use_container_width=True):
-                        st.session_state["confirmar_del_cli"] = cli["id"]
+                if col_edit.button("✏️ Editar", key=f"btn_ed_cli_{cli['id']}", use_container_width=True):
+                    st.session_state["editando_cli_id"] = cli["id"]
+                    st.session_state.pop("confirmar_del_cli", None)
 
-                    if st.session_state.get("confirmar_del_cli") == cli["id"]:
-                        c_conf1, c_conf2, _ = st.columns([2, 2, 4])
-                        if c_conf1.button(
-                            "Confirmar Exclusão",
-                            type="primary",
-                            key=f"conf_del_cli_{cli['id']}",
-                        ):
-                            excluir_cliente(cli["id"])
-                            st.session_state.pop("confirmar_del_cli", None)
-                            if st.session_state.get("cli_em_edicao", {}).get("id") == cli["id"]:
-                                st.session_state.pop("cli_em_edicao", None)
+                if col_del.button("🗑️ Excluir", key=f"btn_del_cli_{cli['id']}", use_container_width=True):
+                    st.session_state["confirmar_del_cli"] = cli["id"]
+                    st.session_state.pop("editando_cli_id", None)
+
+                # Confirmação de exclusão inline
+                if st.session_state.get("confirmar_del_cli") == cli["id"]:
+                    c_conf1, c_conf2, _ = st.columns([2, 2, 4])
+                    if c_conf1.button(
+                        "Confirmar Exclusão",
+                        type="primary",
+                        key=f"conf_del_cli_{cli['id']}",
+                    ):
+                        excluir_cliente(cli["id"])
+                        st.session_state.pop("confirmar_del_cli", None)
+                        st.rerun()
+                    if c_conf2.button("Cancelar", key=f"canc_del_cli_{cli['id']}"):
+                        st.session_state.pop("confirmar_del_cli", None)
+                        st.rerun()
+
+                # Formulário de edição inline no próprio cartão
+                if st.session_state.get("editando_cli_id") == cli["id"]:
+                    st.divider()
+                    with st.form(f"form_ed_cli_{cli['id']}"):
+                        c1, c2 = st.columns(2)
+                        e_razao = c1.text_input("Razão Social *", value=cli.get("razao_social") or "")
+                        e_fantasia = c2.text_input("Nome Fantasia", value=cli.get("nome_fantasia") or "")
+
+                        c3, c4, c5 = st.columns(3)
+                        e_cnpj = c3.text_input("CNPJ / CPF", value=cli.get("cnpj_cpf") or "")
+                        e_tel = c4.text_input("Telefone", value=cli.get("telefone") or "")
+                        idx_status = 0 if cli.get("status") == "Ativo" else 1
+                        e_status = c5.selectbox("Status", ["Ativo", "Inativo"], index=idx_status)
+
+                        c6, c7 = st.columns(2)
+                        e_contato = c6.text_input("Contato", value=cli.get("contato_nome") or "")
+                        e_email = c7.text_input("E-mail", value=cli.get("email") or "")
+                        e_endereco = st.text_input("Endereço", value=cli.get("endereco") or "")
+
+                        col_b1, col_b2, _ = st.columns([2, 2, 4])
+                        salvar_ed = col_b1.form_submit_button("Salvar Alterações", type="primary")
+                        cancelar_ed = col_b2.form_submit_button("Cancelar")
+
+                        if salvar_ed:
+                            if not e_razao.strip():
+                                st.error("Informe a Razão Social.")
+                                return
+                            atualizar_cliente(
+                                cli["id"],
+                                {
+                                    "razao_social": e_razao.strip(),
+                                    "nome_fantasia": e_fantasia.strip() or None,
+                                    "cnpj_cpf": e_cnpj.strip() or None,
+                                    "contato_nome": e_contato.strip() or None,
+                                    "telefone": e_tel.strip() or None,
+                                    "email": e_email.strip() or None,
+                                    "endereco": e_endereco.strip() or None,
+                                    "status": e_status,
+                                },
+                            )
+                            st.session_state.pop("editando_cli_id", None)
+                            st.success("Cliente atualizado.")
                             st.rerun()
-                        if c_conf2.button("Cancelar", key=f"canc_del_cli_{cli['id']}"):
-                            st.session_state.pop("confirmar_del_cli", None)
+
+                        if cancelar_ed:
+                            st.session_state.pop("editando_cli_id", None)
                             st.rerun()
-
-    # --- ABA 3: EDITAR ---
-    with aba_edicao:
-        cli = st.session_state.get("cli_em_edicao")
-        if not cli:
-            st.info("Vá na aba **Consultar** e clique em **Editar** no cliente desejado.")
-        else:
-            st.markdown(f"Editando: **{cli['razao_social']}**")
-            with st.form("form_cliente_editar"):
-                c1, c2 = st.columns(2)
-                e_razao = c1.text_input("Razão Social *", value=cli.get("razao_social") or "")
-                e_fantasia = c2.text_input("Nome Fantasia", value=cli.get("nome_fantasia") or "")
-
-                c3, c4, c5 = st.columns(3)
-                e_cnpj = c3.text_input("CNPJ / CPF", value=cli.get("cnpj_cpf") or "")
-                e_tel = c4.text_input("Telefone", value=cli.get("telefone") or "")
-                idx_status = 0 if cli.get("status") == "Ativo" else 1
-                e_status = c5.selectbox("Status", ["Ativo", "Inativo"], index=idx_status)
-
-                c6, c7 = st.columns(2)
-                e_contato = c6.text_input("Contato", value=cli.get("contato_nome") or "")
-                e_email = c7.text_input("E-mail", value=cli.get("email") or "")
-                e_endereco = st.text_input("Endereço", value=cli.get("endereco") or "")
-
-                col_b1, col_b2 = st.columns(2)
-                salvar_ed = col_b1.form_submit_button("Salvar Alterações", type="primary")
-                cancelar_ed = col_b2.form_submit_button("Cancelar Edição")
-
-                if salvar_ed:
-                    if not e_razao.strip():
-                        st.error("Informe a Razão Social.")
-                        return
-                    atualizar_cliente(
-                        cli["id"],
-                        {
-                            "razao_social": e_razao.strip(),
-                            "nome_fantasia": e_fantasia.strip() or None,
-                            "cnpj_cpf": e_cnpj.strip() or None,
-                            "contato_nome": e_contato.strip() or None,
-                            "telefone": e_tel.strip() or None,
-                            "email": e_email.strip() or None,
-                            "endereco": e_endereco.strip() or None,
-                            "status": e_status,
-                        },
-                    )
-                    st.session_state.pop("cli_em_edicao", None)
-                    st.success("Cliente atualizado com sucesso.")
-                    st.rerun()
-
-                if cancelar_ed:
-                    st.session_state.pop("cli_em_edicao", None)
-                    st.rerun()
 
 
 # ==============================================================================
-# 2. CONTROLE DE PORTARIA (Adicionar | Consultar Histórico Imutável)
+# 2. CONTROLE DE PORTARIA (Registrar Entrada | Consultar Histórico Imutável)
 # ==============================================================================
 def tela_cadastro_portaria() -> None:
     st.subheader("Controle de Portaria — Veículos Transportadores")
@@ -293,29 +286,27 @@ def tela_cadastro_portaria() -> None:
 
         if not registros:
             st.info("Nenhuma movimentação encontrada.")
-        else:
-            for r in registros:
-                cli_info = r.get("cadastro_clientes") or {}
-                cli_nome = cli_info.get("nome_fantasia") or cli_info.get("razao_social") or "-"
-                with st.container(border=True):
-                    st.markdown(
-                        f"**{r['placa_cavalo']}** | {r['nome_motorista']} (Doc: `{r['cnh_rg']}`)  \n"
-                        f"Transportadora: {r['transportadora']} | Operação: **{r['entrega_coleta']}** | "
-                        f"Cliente: {cli_nome} | Etapa atual: `{r['etapa_kanban']}`"
-                    )
+            return
+
+        for r in registros:
+            cli_info = r.get("cadastro_clientes") or {}
+            cli_nome = cli_info.get("nome_fantasia") or cli_info.get("razao_social") or "-"
+            with st.container(border=True):
+                st.markdown(
+                    f"**{r['placa_cavalo']}** | {r['nome_motorista']} (Doc: `{r['cnh_rg']}`)  \n"
+                    f"Transportadora: {r['transportadora']} | Operação: **{r['entrega_coleta']}** | "
+                    f"Cliente: {cli_nome} | Etapa atual: `{r['etapa_kanban']}`"
+                )
 
 
 # ==============================================================================
-# 3. CADASTRO DE COLABORADORES E TERCEIROS (Adicionar | Consultar | Editar)
+# 3. CADASTRO DE COLABORADORES E TERCEIROS (Adicionar Novo | Consultar)
 # ==============================================================================
 def tela_cadastro_colaboradores() -> None:
     st.subheader("Cadastro de Colaboradores, Visitantes, Prestadores e Terceiros")
 
-    aba_novo, aba_consulta, aba_edicao = st.tabs(
-        ["➕ Adicionar Novo", "🔍 Consultar", "✏️ Editar Registro"]
-    )
+    aba_novo, aba_consulta = st.tabs(["➕ Adicionar Novo", "🔍 Consultar"])
 
-    # --- ABA 1: ADICIONAR ---
     with aba_novo:
         c1, c2 = st.columns(2)
         nome_completo = c1.text_input("Nome Completo *", key="novo_colab_nome")
@@ -353,7 +344,6 @@ def tela_cadastro_colaboradores() -> None:
             st.success("Cadastro salvo com sucesso.")
             st.rerun()
 
-    # --- ABA 2: CONSULTAR (Com botões individuais de Editar e Excluir) ---
     with aba_consulta:
         busca = st.text_input(
             "Pesquisar por Nome, Documento ou Empresa",
@@ -373,110 +363,120 @@ def tela_cadastro_colaboradores() -> None:
 
         if not registros:
             st.info("Nenhum registro encontrado.")
-        else:
-            st.caption(f"{len(registros)} registro(s) encontrado(s)")
-            for item in registros:
-                with st.container(border=True):
-                    col_info, col_edit, col_del = st.columns([6, 1.3, 1.3])
+            return
 
-                    doc_txt = f" | Doc: `{item['documento_rg_cpf']}`" if item.get("documento_rg_cpf") else ""
-                    emp_txt = item.get("empresa_origem") or "Interno"
-                    cargo_txt = item.get("funcao_cargo") or "-"
-                    status_txt = "Ativo" if item.get("ativo", True) else "Inativo"
+        st.caption(f"{len(registros)} registro(s) encontrado(s)")
+        for item in registros:
+            with st.container(border=True):
+                col_info, col_edit, col_del = st.columns([6, 1.3, 1.3])
 
-                    col_info.markdown(
-                        f"**{item['nome_completo']}** — `{item['tipo_vinculo']}`{doc_txt}  \n"
-                        f"Empresa: {emp_txt} | Função: {cargo_txt} | Status: **{status_txt}**"
+                doc_txt = f" | Doc: `{item['documento_rg_cpf']}`" if item.get("documento_rg_cpf") else ""
+                emp_txt = item.get("empresa_origem") or "Interno"
+                cargo_txt = item.get("funcao_cargo") or "-"
+                status_txt = "Ativo" if item.get("ativo", True) else "Inativo"
+
+                col_info.markdown(
+                    f"**{item['nome_completo']}** — `{item['tipo_vinculo']}`{doc_txt}  \n"
+                    f"Empresa: {emp_txt} | Função: {cargo_txt} | Status: **{status_txt}**"
+                )
+
+                if col_edit.button("✏️ Editar", key=f"btn_ed_col_{item['id']}", use_container_width=True):
+                    st.session_state["editando_col_id"] = item["id"]
+                    st.session_state.pop("confirmar_del_col", None)
+
+                if col_del.button("🗑️ Excluir", key=f"btn_del_col_{item['id']}", use_container_width=True):
+                    st.session_state["confirmar_del_col"] = item["id"]
+                    st.session_state.pop("editando_col_id", None)
+
+                # Confirmação de exclusão inline
+                if st.session_state.get("confirmar_del_col") == item["id"]:
+                    c_conf1, c_conf2, _ = st.columns([2, 2, 4])
+                    if c_conf1.button(
+                        "Confirmar Exclusão",
+                        type="primary",
+                        key=f"conf_del_col_{item['id']}",
+                    ):
+                        excluir_colaborador(item["id"])
+                        st.session_state.pop("confirmar_del_col", None)
+                        st.rerun()
+                    if c_conf2.button("Cancelar", key=f"canc_del_col_{item['id']}"):
+                        st.session_state.pop("confirmar_del_col", None)
+                        st.rerun()
+
+                # Formulário de edição inline no próprio cartão
+                if st.session_state.get("editando_col_id") == item["id"]:
+                    st.divider()
+                    c1, c2 = st.columns(2)
+                    e_nome = c1.text_input(
+                        "Nome Completo *",
+                        value=item.get("nome_completo") or "",
+                        key=f"ed_nome_{item['id']}",
+                    )
+                    idx_vinc = (
+                        VINCULOS.index(item["tipo_vinculo"])
+                        if item.get("tipo_vinculo") in VINCULOS
+                        else 0
+                    )
+                    e_vinculo = c2.selectbox(
+                        "Tipo de Vínculo *",
+                        VINCULOS,
+                        index=idx_vinc,
+                        key=f"ed_vinc_{item['id']}",
                     )
 
-                    if col_edit.button("✏️ Editar", key=f"btn_ed_col_{item['id']}", use_container_width=True):
-                        st.session_state["colab_em_edicao"] = item
-                        st.toast("Registro carregado na aba 'Editar Registro'.", icon="✏️")
+                    e_exige_doc = e_vinculo in ["Visitante", "Prestador", "Terceiro"]
+                    e_doc = ""
+                    if e_exige_doc:
+                        e_doc = st.text_input(
+                            "Documento (RG / CPF) *",
+                            value=item.get("documento_rg_cpf") or "",
+                            key=f"ed_doc_{item['id']}",
+                        )
 
-                    if col_del.button("🗑️ Excluir", key=f"btn_del_col_{item['id']}", use_container_width=True):
-                        st.session_state["confirmar_del_col"] = item["id"]
+                    c3, c4 = st.columns(2)
+                    e_empresa = c3.text_input(
+                        "Empresa / Origem",
+                        value=item.get("empresa_origem") or "",
+                        key=f"ed_emp_{item['id']}",
+                    )
+                    e_funcao = c4.text_input(
+                        "Função / Cargo",
+                        value=item.get("funcao_cargo") or "",
+                        key=f"ed_func_{item['id']}",
+                    )
 
-                    if st.session_state.get("confirmar_del_col") == item["id"]:
-                        c_conf1, c_conf2, _ = st.columns([2, 2, 4])
-                        if c_conf1.button(
-                            "Confirmar Exclusão",
-                            type="primary",
-                            key=f"conf_del_col_{item['id']}",
-                        ):
-                            excluir_colaborador(item["id"])
-                            st.session_state.pop("confirmar_del_col", None)
-                            if st.session_state.get("colab_em_edicao", {}).get("id") == item["id"]:
-                                st.session_state.pop("colab_em_edicao", None)
-                            st.rerun()
-                        if c_conf2.button("Cancelar", key=f"canc_del_col_{item['id']}"):
-                            st.session_state.pop("confirmar_del_col", None)
-                            st.rerun()
+                    e_ativo = st.checkbox(
+                        "Cadastro Ativo",
+                        value=bool(item.get("ativo", True)),
+                        key=f"ed_at_{item['id']}",
+                    )
 
-    # --- ABA 3: EDITAR ---
-    with aba_edicao:
-        item = st.session_state.get("colab_em_edicao")
-        if not item:
-            st.info("Vá na aba **Consultar** e clique em **Editar** no cadastro desejado.")
-        else:
-            st.markdown(f"Editando: **{item['nome_completo']}**")
-            c1, c2 = st.columns(2)
-            e_nome = c1.text_input(
-                "Nome Completo *", value=item.get("nome_completo") or "", key=f"ed_nome_{item['id']}"
-            )
-            idx_vinc = VINCULOS.index(item["tipo_vinculo"]) if item.get("tipo_vinculo") in VINCULOS else 0
-            e_vinculo = c2.selectbox(
-                "Tipo de Vínculo *", VINCULOS, index=idx_vinc, key=f"ed_vinc_{item['id']}"
-            )
+                    col_b1, col_b2, _ = st.columns([2, 2, 4])
+                    if col_b1.button("Salvar Alterações", type="primary", key=f"btn_up_{item['id']}"):
+                        if not e_nome.strip():
+                            st.error("Informe o Nome Completo.")
+                            return
+                        if e_exige_doc and not e_doc.strip():
+                            st.error(
+                                f"O campo Documento (RG / CPF) é obrigatório para {e_vinculo}."
+                            )
+                            return
 
-            e_exige_doc = e_vinculo in ["Visitante", "Prestador", "Terceiro"]
-            e_doc = ""
-            if e_exige_doc:
-                e_doc = st.text_input(
-                    "Documento (RG / CPF) *",
-                    value=item.get("documento_rg_cpf") or "",
-                    key=f"ed_doc_{item['id']}",
-                )
+                        atualizar_colaborador(
+                            item["id"],
+                            {
+                                "nome_completo": e_nome.strip(),
+                                "documento_rg_cpf": e_doc.strip() if e_exige_doc else None,
+                                "tipo_vinculo": e_vinculo,
+                                "empresa_origem": e_empresa.strip() or None,
+                                "funcao_cargo": e_funcao.strip() or None,
+                                "ativo": e_ativo,
+                            },
+                        )
+                        st.session_state.pop("editando_col_id", None)
+                        st.success("Cadastro atualizado.")
+                        st.rerun()
 
-            c3, c4 = st.columns(2)
-            e_empresa = c3.text_input(
-                "Empresa / Origem",
-                value=item.get("empresa_origem") or "",
-                key=f"ed_emp_{item['id']}",
-            )
-            e_funcao = c4.text_input(
-                "Função / Cargo",
-                value=item.get("funcao_cargo") or "",
-                key=f"ed_func_{item['id']}",
-            )
-
-            e_ativo = st.checkbox(
-                "Cadastro Ativo", value=bool(item.get("ativo", True)), key=f"ed_at_{item['id']}"
-            )
-
-            col_b1, col_b2 = st.columns(2)
-            if col_b1.button("Salvar Alterações", type="primary", key=f"btn_up_{item['id']}"):
-                if not e_nome.strip():
-                    st.error("Informe o Nome Completo.")
-                    return
-                if e_exige_doc and not e_doc.strip():
-                    st.error(f"O campo Documento (RG / CPF) é obrigatório para {e_vinculo}.")
-                    return
-
-                atualizar_colaborador(
-                    item["id"],
-                    {
-                        "nome_completo": e_nome.strip(),
-                        "documento_rg_cpf": e_doc.strip() if e_exige_doc else None,
-                        "tipo_vinculo": e_vinculo,
-                        "empresa_origem": e_empresa.strip() or None,
-                        "funcao_cargo": e_funcao.strip() or None,
-                        "ativo": e_ativo,
-                    },
-                )
-                st.session_state.pop("colab_em_edicao", None)
-                st.success("Cadastro atualizado com sucesso.")
-                st.rerun()
-
-            if col_b2.button("Cancelar Edição", key=f"btn_canc_ed_{item['id']}"):
-                st.session_state.pop("colab_em_edicao", None)
-                st.rerun()
+                    if col_b2.button("Cancelar", key=f"btn_canc_ed_{item['id']}"):
+                        st.session_state.pop("editando_col_id", None)
+                        st.rerun()
