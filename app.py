@@ -1,11 +1,13 @@
 import streamlit as st
 from db import atualizar_etapa_portaria, listar_portaria
-from pages_cadastros import (
-    tela_cadastro_clientes,
-    tela_cadastro_colaboradores,
-    tela_cadastro_motoristas_transportadores,
-    tela_cadastro_portaria,
-)
+import pages_cadastros
+
+try:
+    from streamlit_sortables import sort_items
+
+    HAS_SORTABLES = True
+except Exception:
+    HAS_SORTABLES = False
 
 ETAPAS_KANBAN = [
     "1. Aguardando",
@@ -31,6 +33,17 @@ PAGINAS = [
 ]
 
 pagina = st.sidebar.radio("Navegação", PAGINAS, key="nav_principal")
+
+
+def _chamar_tela_segura(nome_funcao: str, titulo: str) -> None:
+    fn = getattr(pages_cadastros, nome_funcao, None)
+    if callable(fn):
+        fn()
+    else:
+        st.error(
+            f"A função `{nome_funcao}` não foi encontrada em `pages_cadastros.py` para '{titulo}'. "
+            "Verifique se o ficheiro no GitHub está atualizado."
+        )
 
 
 def tela_kanban() -> None:
@@ -86,8 +99,59 @@ def tela_kanban() -> None:
             continue
         filtrados.append(r)
 
-    colunas = st.columns(len(ETAPAS_KANBAN))
+    mapa_por_rotulo: dict[str, dict] = {}
+    containers = []
 
+    for etapa in ETAPAS_KANBAN:
+        cards = [
+            r for r in filtrados if (r.get("etapa_kanban") or ETAPAS_KANBAN[0]) == etapa
+        ]
+        cards.sort(key=lambda x: (x.get("posicao_kanban") or 0, x.get("created_at") or ""))
+        itens_col = []
+        for card in cards:
+            cli_info = card.get("cadastro_clientes") or {}
+            cli_nome = (
+                cli_info.get("nome_fantasia")
+                or cli_info.get("razao_social")
+                or "-"
+            )
+            placa = card.get("placa_cavalo") or "-"
+            carreta = card.get("placa_carreta")
+            placa_txt = f"{placa} / {carreta}" if carreta else placa
+            rotulo = (
+                f"[{card['id'][:6]}] {placa_txt} | "
+                f"{card.get('nome_motorista') or '-'} | "
+                f"{card.get('entrega_coleta') or '-'} | {cli_nome}"
+            )
+            mapa_por_rotulo[rotulo] = card
+            itens_col.append(rotulo)
+        containers.append({"header": etapa, "items": itens_col})
+
+    if HAS_SORTABLES:
+        resultado = sort_items(containers, multi_containers=True, key="kanban_sortables")
+        alteracoes = 0
+        for col in resultado:
+            nova_etapa = col["header"]
+            for pos, rotulo in enumerate(col["items"]):
+                card = mapa_por_rotulo.get(rotulo)
+                if not card:
+                    continue
+                etapa_atual = card.get("etapa_kanban") or ETAPAS_KANBAN[0]
+                pos_atual = card.get("posicao_kanban") or 0
+                if etapa_atual != nova_etapa or pos_atual != pos:
+                    try:
+                        atualizar_etapa_portaria(card["id"], nova_etapa, pos)
+                        alteracoes += 1
+                    except Exception as exc:
+                        st.error(f"Falha ao atualizar {card.get('placa_cavalo')}: {exc}")
+        if alteracoes > 0:
+            st.session_state["aviso_kanban"] = (
+                f"{alteracoes} movimentação(ões) salva(s) no Kanban."
+            )
+            st.rerun()
+        return
+
+    colunas = st.columns(len(ETAPAS_KANBAN))
     for idx_etapa, etapa in enumerate(ETAPAS_KANBAN):
         cards = [
             r for r in filtrados if (r.get("etapa_kanban") or ETAPAS_KANBAN[0]) == etapa
@@ -158,10 +222,17 @@ def tela_kanban() -> None:
 if pagina == "Quadro Kanban (Portaria)":
     tela_kanban()
 elif pagina == "Cadastro - Portaria / Transportadoras":
-    tela_cadastro_portaria()
+    _chamar_tela_segura(
+        "tela_cadastro_portaria", "Cadastro - Portaria / Transportadoras"
+    )
 elif pagina == "Cadastro - Motoristas e Transportadores":
-    tela_cadastro_motoristas_transportadores()
+    _chamar_tela_segura(
+        "tela_cadastro_motoristas_transportadores",
+        "Cadastro - Motoristas e Transportadores",
+    )
 elif pagina == "Cadastro - Clientes":
-    tela_cadastro_clientes()
+    _chamar_tela_segura("tela_cadastro_clientes", "Cadastro - Clientes")
 elif pagina == "Cadastro - Colaboradores e Terceiros":
-    tela_cadastro_colaboradores()
+    _chamar_tela_segura(
+        "tela_cadastro_colaboradores", "Cadastro - Colaboradores e Terceiros"
+    )
