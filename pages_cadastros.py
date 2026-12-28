@@ -280,9 +280,6 @@ def _filtrar_opcoes_autocomplete(
     return (filtradas or opcoes)[:limite]
 
 
-# ==============================================================================
-# 1. CADASTRO DE CLIENTES (Dinâmico, sem Telefone/Contato/E-mail/Endereço)
-# ==============================================================================
 def tela_cadastro_clientes() -> None:
     st.subheader("Cadastro de Clientes")
 
@@ -437,9 +434,6 @@ def tela_cadastro_clientes() -> None:
                             st.rerun()
 
 
-# ==============================================================================
-# 2. CADASTRO UNIFICADO DE MOTORISTAS E TRANSPORTADORES (+ CSV)
-# ==============================================================================
 def tela_cadastro_motoristas_transportadores() -> None:
     st.subheader("Cadastro de Motoristas e Transportadores")
 
@@ -802,9 +796,6 @@ def tela_cadastro_motoristas_transportadores() -> None:
                         st.rerun()
 
 
-# ==============================================================================
-# 3. CADASTRAR NOVO CARD — PORTARIA / KANBAN (Editar, Excluir e Autocomplete)
-# ==============================================================================
 def tela_cadastro_portaria() -> None:
     st.subheader("Cadastrar Novo Card")
     _mostrar_aviso_pendente("aviso_portaria")
@@ -1080,9 +1071,6 @@ def tela_cadastro_portaria() -> None:
                             st.rerun()
 
 
-# ==============================================================================
-# 4. CADASTRO DE COLABORADORES E TERCEIROS
-# ==============================================================================
 def tela_cadastro_colaboradores() -> None:
     st.subheader("Cadastro de Colaboradores, Visitantes, Prestadores e Terceiros")
     if st.session_state.pop("limpar_form_colab", False):
@@ -1227,4 +1215,3 @@ def tela_cadastro_colaboradores() -> None:
                     if col_b2.button("Cancelar", key=f"btn_canc_ed_{item['id']}"):
                         st.session_state.pop("editando_col_id", None)
                         st.rerun()
-```[cite: 9]
